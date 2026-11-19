@@ -796,7 +796,7 @@ namespace SeaPowerAgentBridge
                     + " dumps of MarkerDrawing/RulerDrawing/AngleDrawing/RingDrawing/PolygonDrawing/"
                     + " TextDrawing have no Thickness or StrokeWidth), so 'thickness' is validated and"
                     + " echoed but cannot change what the game draws. Only POST /plot/ruler has a"
-                    + " variable-width stroke (MapControl.Ruler.StrokeThickness).";
+                    + " variable-width stroke on its temporary map overlay.";
             }
 
             if (r.ValidateOnly)

@@ -70,15 +70,19 @@ HTTP → MiniHttp → Api.Dispatch → (Watch.Matches? Watch.Handle : DispatchCo
 cd tools\spmcp_v2
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1            # 只编译
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Deploy    # 部署到 dsh-spmcp（必须先关游戏）
+powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out ..\..\__scratch\bridge-check\SeaPowerAgentBridge.dll
 ```
 
 编译器是 .NET Framework 的 `csc.exe`（C# 5 语法，必须带 `/noconfig`），引用取自 `Sea Power_Data\Managed` 与 AnchorChain 的 `AnchorChain.dll`。改代码时注意：本仓 `src/*.cs` 行尾**不统一**（`Api.cs` CRLF，`Control/Weapons/Sonobuoy/MapDraw` LF），批量替换脚本必须两种行尾都试。
 
+当前桥接编译目标为 Sea Power 0.9.3，使用 AnchorChain 1.2.0。构建会输出 Steam build ID（本机有清单时）、游戏程序集 SHA-256、AnchorChain 程序集版本和桥接 stamp。升级游戏或加载器后，先用 `-Out` 隔离编译。DLL、PDB 和 `.build` 会写入指定输出目录。
+
 ## 8. 部署后核验
 
-1. 重启游戏后请求 `GET /ping`，检查 `build.stamp` 与 `build.onDiskStamp` 一致，且 `build.staleDll` 为 false。
+1. 在游戏模组管理器启用 Workshop AnchorChain 和 `dsh-spmcp`。将备份和旧 loader 副本移出模组扫描目录。重启后在 `BepInEx/LogOutput.log` 核对 AnchorChain 版本和桥接只注册一次，再请求 `GET /ping`，检查 `build.stamp` 与 `build.onDiskStamp` 一致，且 `build.staleDll` 为 false。
 2. 请求 `GET /diag`、`GET /state` 和 `GET /session`，核验主线程泵、场景和世界代际。
 3. 按 [Watch 契约](#原生触发器契约) 验证登记、命中、落盘与读档失效。
+4. 用一次性测试场景检查航速命令和 HOLD。分别验证 `POST /plot/ruler` 的临时线以及 `sp_plot_ruler` 经 `POST /plot/draw` 创建的标图图形，确认它们在平移和缩放时跟随地图。
 
 ## 9. Height control (measured 2026-11-05)
 

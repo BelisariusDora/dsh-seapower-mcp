@@ -883,7 +883,7 @@ namespace SeaPowerAgentBridge
                     // The ruler is the last write route that only touches the view: it adds a
                     // node to the map's visual tree and reparents it. Under HOLD the map is the
                     // operator's, so it is gated like draw/erase (review round 2). A dry run is
-                    // still allowed - it computes the distance and adds nothing.
+                    // still allowed and adds nothing.
                     if (CommsBridge.Hold && !ReqBool(req, "validate_only", false))
                         throw new ApiException(409, "held",
                             "operator HOLD is on: plot drawings are refused until it is released", true);
@@ -2627,7 +2627,8 @@ private static bool IsRefused(JToken result)
             {
                 RequireField(req, "speed", "knots");
                 float knots = ReqFloat(req, "knots", 0f);
-                u.SetSpeedCommand(new ConstantSpeed(knots, u));
+                ConstantSpeed speedOrder = new ConstantSpeed(knots, u);
+                u.SetSpeedCommand(ref speedOrder);
                 o["action"] = "speed";
                 o["knots"] = knots;
             }

@@ -735,10 +735,10 @@ namespace SeaPowerAgentBridge
 
         // ------------------------------------------------------------- /plot/ruler
 
-        /// <summary>POST /plot/ruler - add one MapControl.Ruler to the live map.
+        /// <summary>POST /plot/ruler - add one temporary range line to the live map.
         ///
-        /// The ruler subscribes to ViewportChanged and recomputes its own projection,
-        /// so no screen maths happens here: we only give it two geographies and a pen.
+        /// MapPolyline projects the endpoints as the viewport changes. Keeping
+        /// the line in the visual tree keeps it out of the saved drawing layer.
         /// This touches the visual tree only - never a save file, never Graphics.</summary>
         internal static JObject Ruler(JObject req)
         {
@@ -799,40 +799,46 @@ namespace SeaPowerAgentBridge
             int childrenAfter = -1;
             bool parentMapSet = false;
             string error = null;
+            MapControl.MapPolyline ruler = null;
             try
             {
                 GeoPosition from = new GeoPosition(fromLat, fromLon, 0.0);
                 GeoPosition to = new GeoPosition(toLat, toLon, 0.0);
 
-                MapControl.Ruler ruler = new MapControl.Ruler();
-                ruler.Start = from;
-                ruler.End = to;
+                ruler = new MapControl.MapPolyline();
+                ruler.Locations = new GeoPosition[] { from, to };
                 ruler.Stroke = new Noesis.SolidColorBrush(Noesis.Color.FromRgb(red, green, blue));
                 ruler.StrokeThickness = thickness;
+                ruler.IsHitTestVisible = false;
 
+                // MapPath registers its geometry in Loaded using the current ParentMap.
+                ruler.ParentMap = mapBase;
+                parentMapSet = ruler.ParentMap == mapBase;
                 childrenBefore = mapBase.Children.Count;
                 mapBase.Children.Add(ruler);
                 childrenAfter = mapBase.Children.Count;
-
-                // The ruler needs its parent map for the coordinate transform; the
-                // instance setter is protected, the static helper is the public door.
-                MapControl.MapPanel.SetParentMap(ruler, mapBase);
-                parentMapSet = true;
             }
             catch (Exception ex)
             {
                 error = ex.GetType().Name + ": " + ex.Message;
+                if (ruler != null)
+                {
+                    try
+                    {
+                        if (mapBase.Children.Contains(ruler))
+                            mapBase.Children.Remove(ruler);
+                        ruler.ParentMap = null;
+                    }
+                    catch (Exception cleanup)
+                    {
+                        error += "; cleanup failed: " + cleanup.Message;
+                    }
+                }
             }
 
-            // A ruler that never reached the tree is a failure, not a route note: the
-            // caller asked for something visible and got nothing. Partial state (Add
-            // succeeded, SetParentMap threw) is reported inside the message because
-            // there is no public way to remove the element again.
             if (error != null)
                 throw new ApiException(500, "ruler_failed",
-                    "building or attaching the ruler failed" + (childrenAfter >= 0
-                        ? " after the element was added to MapBase.Children" : "")
-                    + ": " + error, true);
+                    "building or attaching the ruler failed: " + error, true);
 
             JObject o = new JObject();
             o["from"] = Corner(fromLat, fromLon);

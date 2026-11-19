@@ -90,16 +90,22 @@ namespace SeaPowerAgentBridge
         }
 
         /// <summary>
-        /// The live MapControl.MapBase, or null. Walked from the MainGameViewModel's own
-        /// RootControl so we get the map the player is looking at, then from the tactical
-        /// root and finally from every NoesisView as fallbacks for the frames where the view
-        /// model is not bound yet. Never throws: the other two files call it per request.
+        /// The live MapControl.MapBase, or null. The scene's MapInstance owns the
+        /// active view in the reworked tactical map. The visual tree is a fallback
+        /// while the instance is still binding.
         /// </summary>
         internal static object MapBase()
         {
             object mg = MainGame();
             if (mg != null)
             {
+                var map = GameReflect.Member(mg, "Map") as SeapowerUI.ViewModels.SceneMapViewModel;
+                if (map != null)
+                {
+                    MapControl.MapInstance instance = map.DisplayMap.Instance;
+                    var view = GameReflect.Member(instance, "View") as MapControl.MapBase;
+                    if (view != null && view.IsVisible) return view;
+                }
                 object hit = FindMapBase(GameReflect.Member(mg, "RootControl"));
                 if (hit != null) return hit;
             }
