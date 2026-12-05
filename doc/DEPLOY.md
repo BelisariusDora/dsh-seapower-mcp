@@ -18,18 +18,26 @@ Harness 接入文档按所用客户端选择。安装、启动与验收步骤请
 | 占位符 | 实际含义 |
 |---|---|
 | `<SEA_POWER_ROOT>` | 含 Sea Power.exe 的游戏目录；通过 Steam“管理 → 浏览本地文件”定位 |
-| `<MOD_ROOT>` | `<SEA_POWER_ROOT>/Sea Power_Data/StreamingAssets/dsh-spmcp`，本 README 所在目录 |
+| `<STEAM_LIBRARY>` | 安装 Sea Power 的 Steam 库目录，包含 steamapps；例如 E:/steam |
+| `<MOD_ROOT>` | 本 README 与 SeaPowerAgentBridge.dll 所在的实际模组根目录；按下表选择实际启用的安装位置 |
 | `<SOURCE_ROOT>` | 可选源码仓库，含 build.ps1；只安装发行 ZIP 不需要源码 |
 | `<PYTHON_EXE>` | Python 3.11+ 的可执行文件绝对路径 |
 | `<NODE_EXE>` | Node.js 24+ 的可执行文件绝对路径，仅 DSH 收发或 Node 兼容入口需要 |
 | `<CODEX_EXE>` | 已安装、已登录的 Codex CLI 可执行文件；支持 app-server --stdio |
 | `<DSH_PROFILE>` | 实际运行的 DSH Host 使用的 profile 目录，不能假定为某个固定用户名路径 |
 
+| 安装方式 | `<MOD_ROOT>` 常见位置 |
+|---|---|
+| GitHub ZIP 手动安装 | `<SEA_POWER_ROOT>/Sea Power_Data/StreamingAssets/dsh-spmcp` |
+| Steam 工坊订阅 | `<STEAM_LIBRARY>/steamapps/workshop/content/1286220/3834750007`；以本机实际下载目录为准 |
+
+工坊安装示例为 `E:/steam/steamapps/workshop/content/1286220/3834750007`。先在实际目录确认 README.md、SeaPowerAgentBridge.dll、mcp_server.py 和 modules 同级，再把该目录作为所有 MCP 配置、Harness 参数与插件 runtimeDir 的共同根目录。两种安装方式选择一种，按游戏实际启用的那一份填写 `<MOD_ROOT>`。
+
 先读现有配置和进程命令行，复用正确的安装。缺少的依赖才安装；登录、账号或系统权限步骤交给用户完成，不复制其他机器的凭据。本文所有尖括号必须替换为当前机器的实际绝对路径，不能照抄占位符运行。
 
 | 模式 | 需运行的组件 |
 |---|---|
-| 仅外部 MCP 客户端操作游戏 | AnchorChain + Bridge；MCP 客户端自行启动 mcp_server.py，不需要工单调度器或游戏聊天转发器 |
+| 仅外部 MCP 客户端操作游戏 | Keel（或独立 AnchorChain）+ Bridge。MCP 客户端自行启动 mcp_server.py |
 | 游戏内 DSH 聊天与工单 | Bridge、一个共享调度器、DSH Host 内的本项目插件、DSH sender、DSH tailer |
 | 游戏内 Codex 聊天与工单 | Bridge、一个共享调度器、Codex chat；不必安装 DSH 或 Node.js |
 | 游戏内两种目标均可用 | 合并上两行，仍只有一个共享调度器；各通道只有一个 sender/tailer 或 chat |
@@ -38,18 +46,21 @@ Harness 接入文档按所用客户端选择。安装、启动与验收步骤请
 
 ## 2. 安装/升级模组并确认 Bridge
 
-1. 独立安装 [AnchorChain Preloader 与 Workshop 模组](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html)，并在游戏模组配置中启用所需前置和本模组。本项目不打包 AnchorChain.dll，不要把前置组件复制进 dsh-spmcp。
-2. 退出游戏。升级时将旧 dsh-spmcp 整体备份到 StreamingAssets 之外，再放入新版。保留用户的 setting.ini、persona.md 和自定义语言/头像资源，按需迁移；不要覆盖运行中的 DLL。
-3. ZIP 应解出一个 dsh-spmcp 文件夹，直接放到 StreamingAssets；确认 README.md、_info.ini、SeaPowerAgentBridge.dll、mcp_server.py 与 modules 同级，不多套一层目录。
-4. 安装包不含会话、日志或凭据。不要复制别人机器的 comms/run、auth.token、session.pointer 或账号配置。新安装可从空 comms 开始；升级已有运行目录前，先确认没有活动任务和对应执行进程，不能为排错直接删锁或账本后重跑。
-5. 启动游戏，请用户载入测试场景。Agent 不自行退出正在玩的对局或重开场景。
+1. **Keel**：订阅 [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459)，从其工坊目录运行一次 `KeelSetup.exe`。在游戏 Mods 中启用 Keel 和 Bridge，重启游戏。Keel 自带 AnchorChain API，可以直接加载现有桥接插件。使用独立 AnchorChain 的安装也可保留，按 [AnchorChain 安装说明](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html)启用对应前置和 Bridge。加载器由各自的安装位置提供，发行包只包含 Bridge 和 MCP/Harness 文件。
+2. 退出游戏。手动 ZIP 升级时将旧 dsh-spmcp 整体备份到 StreamingAssets 之外，再放入新版；工坊版由 Steam 下载和更新，并检查实际工坊目录。保留用户的 setting.ini、persona.md 和自定义语言/头像资源，按需迁移；不要覆盖运行中的 DLL。
+3. 手动 ZIP 应解出一个 dsh-spmcp 文件夹，直接放到 StreamingAssets；工坊订阅后使用实际下载的工坊目录。两种方式都需确认 README.md、_info.ini、SeaPowerAgentBridge.dll、mcp_server.py 与 modules 同级，不多套一层目录。
+4. GitHub Release ZIP 使用干净目录按清单打包，排除会话、日志和凭据；工坊上传也应使用干净发行目录。comms 下的运行数据由程序首次运行创建。若刚下载的内容已含 auth.token、session.pointer、工单账本或 bridge.log，应先核对分发包来源。不要复制别人机器的 comms/run、auth.token、session.pointer 或账号配置；升级已有运行目录前，先确认没有活动任务和对应执行进程，不能为排错直接删锁或账本后重跑。
+5. 启动游戏，在主菜单验证 Bridge。Keel 的 `Ctrl+Shift+K` 报告或 `BepInEx/Keel-report.txt` 应显示 `Sea Power Agent Bridge` 已启动一次。若只有 BepInEx 启动器的记录，查看 `BepInEx/LogOutput.log`，确认 Keel 工坊项目已在游戏 Mods 中启用并重启。使用独立 AnchorChain 时，在同一日志中确认 `dsh.spmcp.bridge` 的加载记录。任务内验收时请用户载入测试场景。
 
 ```powershell
 $GameRoot = '<SEA_POWER_ROOT>'
-$ModRoot = Join-Path $GameRoot 'Sea Power_Data\StreamingAssets\dsh-spmcp'
+$ModRoot = '<MOD_ROOT>'   # 填实际模组目录；工坊版使用 workshop/content 下的目录
 $Python = '<PYTHON_EXE>'
 $Node = '<NODE_EXE>'       # 仅 DSH/Node 路径需要
 $Codex = '<CODEX_EXE>'     # 仅 Codex 路径需要
+foreach ($entry in @('README.md', 'SeaPowerAgentBridge.dll', 'mcp_server.py', 'modules')) {
+    if (!(Test-Path -LiteralPath (Join-Path $ModRoot $entry))) { throw "模组根目录缺少 $entry，请重新核对 ModRoot" }
+}
 & $Python --version
 $ping = Invoke-RestMethod 'http://127.0.0.1:19080/ping'
 $ping.ok
@@ -235,6 +246,6 @@ chat 在本局第一条玩家输入时才创建 ephemeral app-server thread，�
 
 setting.ini 存玩家偏好；persona.md 控制自然通联表达；language_en/ui.ini 与 language_cn/ui.ini 为中英资源。部署只补语言缺失键，保留已有翻译。Settings 的 MainAgentOnly 默认关闭；普通 Worker 模式、主模式及通知轮次具有不同工具权限，问题通知始终只能文字回复。
 
-从源码更新：源码需位于 `<SEA_POWER_ROOT>/tools/spmcp_v2`（现有 build.ps1 按此布局定位游戏程序集）。游戏退出后，在包含 build.ps1 的源码目录运行 `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Deploy`。编译需已安装的 AnchorChain.dll；非默认位置用 ANCHORCHAIN_DLL 指向前置的实际文件。构建只编译引用，不复制此前置 DLL。随后只重启实际改动且归属本项目的空闲进程；仅改文档不必重启游戏或 Harness。
+从源码更新时，将源码放在 `<SEA_POWER_ROOT>/tools/spmcp_v2`。游戏退出后，在源码目录运行 `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Deploy`，输出部署到本地 `StreamingAssets/dsh-spmcp`。脚本默认优先使用当前 Steam 库工坊目录中的 `3835527459/lib/AnchorChain.keel.bin`，其次查找 `3380210757/AnchorChain.dll`。使用其他 Steam 库或指定加载器版本时，将环境变量 `ANCHORCHAIN_DLL` 设为对应库文件的绝对路径。加载器库只作为编译引用。
 
 源码打包使用 package_release.py，清单为 deployment/modules.json；不要直接压缩运行中的模组目录。全量四层设计与历史 TR 过程在源码 doc 下，历史标记不覆盖本 README 的当前启动方式。安装目录专题补充：harness/README.md、harness/DSH/README.md、harness/Codex/README.md、harness/DSH/TICKETS.md、harness/MAIN_AGENT_MODE.md、harness/LOCALIZATION.md、harness/SETTINGS.md。阅读它们用于深入排错，不是首次部署的前置要求。

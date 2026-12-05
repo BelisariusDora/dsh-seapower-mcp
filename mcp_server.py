@@ -861,6 +861,21 @@ def _points(points):
     return out
 
 
+def t_mission_editor(args):
+    op = args.get("op", "state")
+    if op == "state":
+        return call("GET", "/editor/state")
+    if op == "open":
+        return call("POST", "/editor/open", {})
+    if op == "focus":
+        return _write("/editor/focus", {
+            "lat": args.get("lat"),
+            "lon": args.get("lon"),
+            "zoom": args.get("zoom"),
+        })
+    raise ValueError("Unknown mission editor operation: " + str(op))
+
+
 def t_map_view(args):
     return call("GET", "/map")
 
@@ -2125,6 +2140,25 @@ TOOLS = [
             "required": ["path"],
         },
         "handler": t_raw,
+    },
+    {
+        "name": "sp_mission_editor",
+        "description": (
+            "Operate the mission editor in the running game's menu. State returns the active editor "
+            "filename and map viewport. Open switches from the main menu to the editor. Focus pans "
+            "the editor map without moving the mission origin or writing the mission file. "
+            "Use sp_screenshot to capture the resulting frame."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["state", "open", "focus"], "default": "state"},
+                "lat": {"type": "number", "minimum": -90, "maximum": 90, "description": "Required for focus."},
+                "lon": {"type": "number", "minimum": -180, "maximum": 180, "description": "Required for focus."},
+                "zoom": {"type": "number", "minimum": 0, "maximum": 24, "description": "Optional editor zoom level."},
+            },
+        },
+        "handler": t_mission_editor,
     },
     # ------------------------------------------------ plotting table (MapView / MapPlot)
     # Nine routes from PLOT_CONTRACT.md appendix A. Reads first, then the writes, then

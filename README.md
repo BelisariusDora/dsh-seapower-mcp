@@ -23,17 +23,18 @@ Harness 接入与验收 / Harness setup and verification · [DSH](comms/DSH.md) 
 | **舰载机与航空作业 / Carrier and air operations** | 查看甲板、在空飞机和航空任务。指定挂载起飞，指挥返航和回收，取消航空任务或安排重新挂载。 | Inspect flight decks, airborne aircraft, and deck tasks. Launch aircraft with a specified loadout, order return and recovery, abort tasks, or rearm aircraft. |
 | **反潜作业 / Anti-submarine warfare** | 查询潜艇状态与深度，控制支持的潜航模式，操作声呐，并指挥具备能力的航空平台投放声呐浮标。 | Inspect submarine status and depth, command supported dive modes, operate sonar, and deploy sonobuoys from capable aircraft. |
 | **图上作业 / Tactical map work** | 聚焦和缩放地图，查看或规划航路，测量距离与方位，绘制标记、量程圈、多边形和文字，并获取截图。 | Focus and zoom the map, inspect or plot routes, measure range and bearing, draw markers, range rings, polygons, and labels, and capture screenshots. |
+| **任务编辑器 / Mission editor** | 从游戏主菜单打开任务编辑器，检查当前任务和地图视口，按经纬度定位视图，并用现有截图工具取图。 | Open the mission editor from the main menu, inspect the current mission and viewport, focus the map by geographic coordinates, and capture the frame with the existing screenshot tool. |
 
 具体命令取决于平台能力和当前场景。提交命令后，可用读取工具核实游戏状态。 / Available commands depend on the platform and scenario. Use read tools to verify the resulting game state after issuing an order.
 
 ## 安装并接入 MCP / Install and connect MCP
 
-1. 安装 [AnchorChain Preloader 和 Workshop 模组](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html)。<br>
-   Install the [AnchorChain Preloader and Workshop mod](https://seapower-modders.github.io/AnchorChain/install-anchor-chain.html).
+1. 默认加载器为 **R.A.T.S. Keel**（工坊 ID `3835527459`）。按部署指南安装并启用 Keel 和 Bridge。已有独立 AnchorChain 的安装仍可使用。<br>
+   **R.A.T.S. Keel** (Workshop ID `3835527459`) is the default loader. Follow the deployment guide to install and enable Keel and the bridge. Existing standalone AnchorChain installations remain supported. [Keel 工坊页 / Keel Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) · [部署指南 / Deployment guide](doc/DEPLOY.md)
 2. 关闭游戏，解压 Alpha ZIP，将 `dsh-spmcp` 放入 `Sea Power_Data/StreamingAssets`。详细步骤见包内 `README.md`。<br>
    Close the game, extract the Alpha ZIP, and place `dsh-spmcp` in `Sea Power_Data/StreamingAssets`. See `README.md` in the ZIP for details.
-3. 启动游戏并载入场景。在支持本地 stdio MCP 的 AI 客户端里添加服务，让客户端启动 Python 脚本。<br>
-   Start the game and load a scenario. Add the server to an AI client that supports local MCP over stdio so the client can launch the Python script.
+3. 启动游戏。在支持本地 stdio MCP 的 AI 客户端里添加服务，让客户端启动 Python 脚本。任务编辑器从主菜单进入，战场工具需要先载入场景。<br>
+   Start the game. Add the server to an AI client that supports local MCP over stdio so the client can launch the Python script. Use the mission editor from the main menu. Load a scenario to use battlefield tools.
 
 使用 `mcpServers` 格式的客户端可以复制以下配置。在 `steamapps` 前补上游戏所在的 Steam 库路径，使脚本路径成为绝对路径。如果客户端找不到 `python`，将 `command` 换成 Python 可执行文件的绝对路径。
 
@@ -75,6 +76,22 @@ Alpha 的直连工具可以读取原始游戏状态并下达指令。Watch 的 M
 
 The Alpha tools can read raw game state and issue orders directly. Some MCP Watch parameters differ from the current bridge contract. See the [MCP adapter notes](doc/layer2_translation.md).
 
+### 任务编辑器 / Mission editor
+
+| 调用 / Call | 用途 / Purpose |
+|---|---|
+| `sp_mission_editor({"op":"state"})` | 查看编辑器是否打开、当前文件和地图视口。 / Inspect whether the editor is open, the current file, and the map viewport. |
+| `sp_mission_editor({"op":"open"})` | 从主菜单进入任务编辑器。 / Open the editor from the main menu. |
+| `sp_mission_editor({"op":"focus","lat":10,"lon":118})` | 将编辑器地图移到指定位置，可传 `zoom` 调整缩放。 / Pan the editor map to the requested coordinates, with optional `zoom`. |
+| `sp_screenshot({"full":true})` | 捕获当前游戏画面，也可用于编辑器取图。 / Capture the current game frame, including the editor when open. |
+
+定位只调整视口。通过编辑器界面打开和保存任务文件。 / Focus changes only the viewport. Use the editor UI to open and save mission files.
+
+### Keel 构建 / Build with Keel
+
+源码构建优先使用 Keel 自带的 `3835527459/lib/AnchorChain.keel.bin`。如果 Keel 安装在其他 Steam 库，可用 `ANCHORCHAIN_DLL` 指定程序集的绝对路径。<br>
+Source builds prefer the AnchorChain API shipped with Keel at `3835527459/lib/AnchorChain.keel.bin`. Set `ANCHORCHAIN_DLL` to the absolute assembly path if Keel is installed in a different Steam library. [源码构建与部署 / Build and deploy from source](doc/DEPLOY.md)
+
 ## Alpha 1.1.1 更新 / Changes
 
 - **部署检查 / Deployment diagnostics**：发行包新增 `harness/doctor.py`，逐项报告文件、提示词、运行入口、DSH 插件版本及本局绑定检查结果，保留当前会话与游戏闭环的人工验收项。<br>The package includes `harness/doctor.py` to check files, prompts, entry points, the loaded DSH plugin, and game-session binding. Actual session tools and the game round trip require manual verification.
@@ -87,13 +104,13 @@ The Alpha tools can read raw game state and issue orders directly. Some MCP Watc
 - **回复语言 / Reply language**：首轮隐藏提示要求按玩家输入语言回复，新会话首句起生效。<br>The first-turn prompt asks the assistant to reply in the player's input language, starting with a new session.
 - **部署说明 / Deployment instructions**：包内根 README 覆盖仅 MCP、DSH、Codex 和双后端部署，包含依赖、启动、只读验收和排错；修复 PowerShell 5.1 部署文档的 UTF-8 乱码。<br>The package README covers MCP-only, DSH, Codex, and dual-backend setup, dependencies, startup, read-only checks, and troubleshooting. PowerShell 5.1 deployment now preserves UTF-8 documentation.
 
-本版仍为 **Alpha**。为提供 GitHub **Latest** 下载入口，Release 未使用平台的 Pre-release 标志，这不代表稳定版验收完成。AnchorChain 独立安装；发行包不携带其 DLL、凭据、会话或运行日志。<br>This remains an **Alpha** release. The GitHub Pre-release flag is unset so it can be marked **Latest**; this does not imply stable-release acceptance. Install AnchorChain separately. Its DLL, credentials, sessions, and runtime logs are excluded from the package.
+本版仍为 **Alpha**。GitHub Release 使用 **Latest** 作为下载入口。加载器单独安装，发行包排除加载器 DLL、凭据、会话和运行日志。<br>This remains an **Alpha** release. GitHub marks it as **Latest** for downloads. Install the loader separately. The package excludes loader DLLs, credentials, sessions, and runtime logs.
 
 ## 架构 / Architecture
 
 | 层 / Layer | 职责 / Responsibility | 文档 / Docs |
 |---|---|---|
-| **1 · 接口层 / Game bridge** | AnchorChain 加载 C# 插件，在 Unity 主线程读取游戏真值、提交命令，提供 HOLD 和原生 Watch。<br>The C# plugin reads game state and submits commands on Unity's main thread, with HOLD and native Watch support. | [第一层 / Layer 1](doc/layer1_bridge.md) |
+| **1 · 接口层 / Game bridge** | Keel 或独立 AnchorChain 加载 C# 插件，在 Unity 主线程读取游戏状态、提交命令，提供 HOLD 和原生 Watch。<br>Keel or standalone AnchorChain loads the C# plugin, which reads game state and submits commands on Unity's main thread, with HOLD and native Watch support. | [第一层 / Layer 1](doc/layer1_bridge.md) |
 | **2 · 转译层 / MCP adapter** | Python 提供 stdio MCP、HTTP 参数和回执转译、字段投影与 MLP。<br>Python exposes stdio MCP, translates HTTP parameters and receipts, and provides field projection and MLP. | [第二层 / Layer 2](doc/layer2_translation.md) |
 | **3 · Harness 调度层 / Harness scheduling** | DSH/Codex 本局主会话、工单生命周期、Worker 或仅主 Agent 执行、调用账本和异常回报。<br>Manages per-game DSH/Codex main sessions, tickets, Worker or main-agent-only execution, call evidence, and problem reports. | [第三层 / Layer 3](doc/layer3_workflow.md) |
 | **4 · 人机交互层 / Player interaction** | 游戏内通联、工单展开详情、STOP/销毁、Settings、菜单键位、本地化及 persona。<br>Provides in-game chat, ticket details, STOP/destroy controls, Settings, menu key binding, localization, and persona presentation. | [第四层 / Layer 4](doc/layer4_interaction.md) |

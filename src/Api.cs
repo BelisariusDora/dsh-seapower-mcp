@@ -767,6 +767,31 @@ namespace SeaPowerAgentBridge
                 return Shots.Dispatch(req);
             }
 
+            // The editor lives in the menu, outside the running mission session.
+            if (head == "editor")
+            {
+                string op = seg.Length == 2 ? seg[1] : "";
+                if (op == "state")
+                {
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    return OnMain(delegate { return MissionEditorBridge.State(); });
+                }
+                if (op != "open" && op != "focus")
+                    throw new ApiException(404, "not_found", "expected /editor/{state|open|focus}", false);
+                if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                if (CommsBridge.Hold)
+                    throw new ApiException(409, "held", "operator HOLD is on", true);
+                if (op == "open")
+                    return OnMain(delegate { return MissionEditorBridge.Open(); });
+
+                float latitude = ReqFloatIn(req, "lat", float.NaN, -90f, 90f);
+                float longitude = ReqFloatIn(req, "lon", float.NaN, -180f, 180f);
+                if (float.IsNaN(latitude) || float.IsNaN(longitude))
+                    throw new ApiException(400, "missing_field", "editor focus requires lat and lon", false);
+                float zoom = ReqFloatIn(req, "zoom", float.NaN, 0f, 24f);
+                return OnMain(delegate { return MissionEditorBridge.Focus(latitude, longitude, zoom); });
+            }
+
             // ----------------------------------------------- TR2-S session write gate
             // One choke point instead of a check inside every handler: every write route
             // in this API is a POST, so a single place cannot be forgotten when a route is

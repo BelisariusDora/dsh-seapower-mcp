@@ -311,9 +311,8 @@ namespace SeaPowerAgentBridge
         {
             try
             {
-                // The AnchorChain loader puts every mod in
-                // <Game>_Data/StreamingAssets/<mod folder>/, and the assembly lives in that
-                // same folder, so the assembly's own location IS the mod folder.
+                // Keel and AnchorChain load the assembly from its mod folder, which can be
+                // under StreamingAssets or the Steam Workshop library.
                 string asm = typeof(Core).Assembly.Location;
                 if (!string.IsNullOrEmpty(asm)) return Path.GetDirectoryName(asm);
             }

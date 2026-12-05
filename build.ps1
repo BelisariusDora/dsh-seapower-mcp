@@ -27,12 +27,29 @@ $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 
 $steamApps = Split-Path -Parent (Split-Path -Parent $gameRoot)
+$workshop = Join-Path $steamApps 'workshop\content\1286220'
+$keelAnchor = Join-Path $workshop '3835527459\lib\AnchorChain.keel.bin'
+$legacyAnchor = Join-Path $workshop '3380210757\AnchorChain.dll'
 $anchorDll = $env:ANCHORCHAIN_DLL
 if (-not $anchorDll) {
-    $anchorDll = Join-Path $steamApps 'workshop\content\1286220\3380210757\AnchorChain.dll'
+    foreach ($candidate in @($keelAnchor, $legacyAnchor)) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $anchorDll = $candidate
+            break
+        }
+    }
+    if (-not $anchorDll) {
+        throw "AnchorChain API not found. Looked for '$keelAnchor' and '$legacyAnchor'. Set ANCHORCHAIN_DLL to the library from your loader installation."
+    }
 }
-if (-not (Test-Path $anchorDll)) { throw "AnchorChain.dll not found: $anchorDll" }
+if (-not (Test-Path -LiteralPath $anchorDll -PathType Leaf)) {
+    throw "ANCHORCHAIN_DLL does not point to a file: $anchorDll"
+}
 $anchorDll = (Resolve-Path -LiteralPath $anchorDll).Path
+$anchorAssembly = [Reflection.AssemblyName]::GetAssemblyName($anchorDll)
+if ($anchorAssembly.Name -ne 'AnchorChain') {
+    throw "Expected the AnchorChain API assembly, found '$($anchorAssembly.Name)' at '$anchorDll'."
+}
 $gameDll = Join-Path $managed 'Seapower-Scripts.dll'
 
 $refs = @(
@@ -110,7 +127,7 @@ if (Test-Path -LiteralPath $appManifest) {
     if ($buildId.Success) { Write-Host ("Steam build      {0}" -f $buildId.Groups[1].Value) }
 }
 Write-Host ("game DLL SHA256  {0}" -f (Get-FileHash -LiteralPath $gameDll -Algorithm SHA256).Hash)
-Write-Host ("AnchorChain      {0} ({1})" -f [Reflection.AssemblyName]::GetAssemblyName($anchorDll).Version, $anchorDll)
+Write-Host ("AnchorChain      {0} ({1})" -f $anchorAssembly.Version, $anchorDll)
 
 Write-Host "csc: $csc"
 Write-Host "out: $outDll"
@@ -145,7 +162,7 @@ $modDir = Join-Path $gameRoot 'Sea Power_Data\StreamingAssets\dsh-spmcp'
     $deployReadme = $deployReadme.Replace('../comms/DSH.md', 'harness/DSH/README.md').Replace('../comms/CODEX_DEPLOY.md', 'harness/Codex/README.md').Replace('../comms/DOCTOR.md', 'harness/DOCTOR.md')
     [IO.File]::WriteAllText((Join-Path $modDir 'README.md'), $deployReadme)
     Copy-Item $stampFile (Join-Path $modDir 'SeaPowerAgentBridge.build') -Force
-    # AnchorChain is a separately installed loader; reference it for compilation only.
+    # Keel or the standalone AnchorChain loader supplies the API at runtime.
     $ini = Join-Path $here '_info.ini'
     if (Test-Path $ini) { Copy-Item $ini (Join-Path $modDir '_info.ini') -Force }
     & (Join-Path $here 'deploy_modules.ps1') -ModDir $modDir

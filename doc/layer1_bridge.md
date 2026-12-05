@@ -8,7 +8,7 @@
 
 第一层负责 Unity 游戏对象的读取和命令提交。第四层 Noesis 界面同样运行在现有 DLL 内，但交互职责单独归类，不属于接口层的业务职责。第一层的主要职责：
 
-1. **宿主**：作为 AnchorChain mod 被游戏加载，提供一个本地 HTTP 服务（默认 `127.0.0.1:19080`）。
+1. **宿主**：Keel 或独立 AnchorChain 通过 `IAnchorChainMod` 入口加载插件，提供一个本地 HTTP 服务（默认 `127.0.0.1:19080`）。
 2. **线程闸门**：所有游戏对象访问都必须在主线程执行；HTTP 线程只能投递任务。
 3. **事实来源**：把游戏世界读成 JSON、把命令写回游戏，**不做策略判断**（这是与 legacy 的唯一设计差别，见 §6）。
 
@@ -73,13 +73,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Deploy    # 部�
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Out ..\..\__scratch\bridge-check\SeaPowerAgentBridge.dll
 ```
 
-编译器是 .NET Framework 的 `csc.exe`（C# 5 语法，必须带 `/noconfig`），引用取自 `Sea Power_Data\Managed` 与 AnchorChain 的 `AnchorChain.dll`。改代码时注意：本仓 `src/*.cs` 行尾**不统一**（`Api.cs` CRLF，`Control/Weapons/Sonobuoy/MapDraw` LF），批量替换脚本必须两种行尾都试。
+编译器是 .NET Framework 的 `csc.exe`（C# 5 语法，必须带 `/noconfig`），引用取自 `Sea Power_Data\Managed` 和加载器的 AnchorChain API 程序集。改代码时注意：本仓 `src/*.cs` 行尾**不统一**（`Api.cs` CRLF，`Control/Weapons/Sonobuoy/MapDraw` LF），批量替换脚本必须两种行尾都试。
 
-当前桥接编译目标为 Sea Power 0.9.3，使用 AnchorChain 1.2.0。构建会输出 Steam build ID（本机有清单时）、游戏程序集 SHA-256、AnchorChain 程序集版本和桥接 stamp。升级游戏或加载器后，先用 `-Out` 隔离编译。DLL、PDB 和 `.build` 会写入指定输出目录。
+当前桥接编译目标为 Sea Power 0.9.3。构建优先使用 Keel 自带的 AnchorChain 1.1.0 API，同时保留独立 AnchorChain 的构建路径。构建会输出 Steam build ID（本机有清单时）、游戏程序集 SHA-256、AnchorChain 程序集版本和桥接 stamp。升级游戏或加载器后，先用 `-Out` 隔离编译。DLL、PDB 和 `.build` 会写入指定输出目录。
 
 ## 8. 部署后核验
 
-1. 在游戏模组管理器启用 Workshop AnchorChain 和 `dsh-spmcp`。将备份和旧 loader 副本移出模组扫描目录。重启后在 `BepInEx/LogOutput.log` 核对 AnchorChain 版本和桥接只注册一次，再请求 `GET /ping`，检查 `build.stamp` 与 `build.onDiskStamp` 一致，且 `build.staleDll` 为 false。
+1. 在游戏模组管理器启用 Keel（或独立 AnchorChain）及实际使用的一份 Bridge。将 Bridge 备份移出模组扫描目录。重启后从 Keel 报告或 AnchorChain 的 `BepInEx/LogOutput.log` 确认桥接只注册一次。再请求 `GET /ping`，检查 `build.stamp` 与 `build.onDiskStamp` 一致，且 `build.staleDll` 为 false。
 2. 请求 `GET /diag`、`GET /state` 和 `GET /session`，核验主线程泵、场景和世界代际。
 3. 按 [Watch 契约](#原生触发器契约) 验证登记、命中、落盘与读档失效。
 4. 用一次性测试场景检查航速命令和 HOLD。分别验证 `POST /plot/ruler` 的临时线以及 `sp_plot_ruler` 经 `POST /plot/draw` 创建的标图图形，确认它们在平移和缩放时跟随地图。

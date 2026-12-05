@@ -27,7 +27,7 @@
   shots/                        游戏截图输出
 ```
 
-Newtonsoft.Json.dll、SeaPowerAgentBridge.dll、构建标记、_info.ini 和 deploy_sha.txt 保持根目录，供既有加载器和构建身份检查使用。AnchorChain.dll 仅作为编译引用，依赖独立安装的 AnchorChain，不随本模组部署或发布。bridge.log 也保留原路径，游戏侧当前写死该位置。目录整理阶段没有重编 C#；后续 Codex 双向收发改动会按正常流程重编 Bridge。Python 自动生成的 __pycache__ 可出现在模块或兼容入口旁，不属于另一份业务实现。
+Newtonsoft.Json.dll、SeaPowerAgentBridge.dll、构建标记、_info.ini 和 deploy_sha.txt 保持在模组根目录，供加载器和构建身份检查使用。运行时的 AnchorChain API 由 Keel 或独立 AnchorChain 提供。Bridge 从程序集所在目录读写 `bridge.log` 和其他模组数据，适用于本地安装和工坊安装。Python 自动生成的 __pycache__ 可出现在模块或兼容入口旁。
 
 ### 兼容入口与启动
 
