@@ -1,4 +1,4 @@
-"""Create an Alpha deployment ZIP from source allowlists, never live runtime data."""
+"""Create a deployment ZIP from source allowlists."""
 import argparse,hashlib,json,posixpath,re,shutil,subprocess,tempfile,zipfile
 from pathlib import Path,PurePosixPath
 
@@ -31,7 +31,7 @@ def package(output,version):
    return match.group(0)
   return re.sub(r'(?<!!)\[([^\]]+)\]\(([^)]+)\)',link,text)
  commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
- with tempfile.TemporaryDirectory(prefix='sp-alpha-') as temp:
+ with tempfile.TemporaryDirectory(prefix='sp-release-') as temp:
   mod=Path(temp)/'dsh-spmcp';mod.mkdir()
   for source,dest in mapping.items():
    path=mod/dest;path.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(root/source,path)
@@ -69,4 +69,4 @@ def package(output,version):
   print(json.dumps({'archive':str(archive),'sha256':digest(archive),'files':len(files)+1,'sourceCommit':commit}))
 
 if __name__=='__main__':
- parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',default='dist');parser.add_argument('--version',default='1.1.1-alpha');a=parser.parse_args();package(a.output,a.version)
+ parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',default='dist');parser.add_argument('--version',default='1.0.0');a=parser.parse_args();package(a.output,a.version)

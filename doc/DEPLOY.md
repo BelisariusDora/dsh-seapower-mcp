@@ -1,6 +1,6 @@
 # Sea Power MCP：部署与接入指南
 
-发行版本：Alpha 1.1.1（v1.1.1-alpha）。仍处于 Alpha 阶段。
+发行版本为 Release 1.0（v1.0.0）。
 
 Harness 接入文档按所用客户端选择。安装、启动与验收步骤请一起完成。
 

@@ -8,7 +8,7 @@
 
 **Connect Sea Power's battlefield state and command controls to MCP.** An in-game bridge plugin and a Python adapter let MCP clients inspect units, formations, weapons, and flight decks, then issue navigation, aviation, and engagement orders.
 
-[下载 / Download Alpha 1.1.1](https://github.com/BelisariusDora/dsh-seapower-mcp/releases/tag/v1.1.1-alpha) · [完整部署指南 / Deployment guide](doc/DEPLOY.md) · [四层文档 / Architecture docs](doc/README.md) · [MCP 文档 / MCP docs](doc/layer2_translation.md)
+[下载 / Download Release 1.0](https://github.com/BelisariusDora/dsh-seapower-mcp/releases/tag/v1.0.0) · [完整部署指南 / Deployment guide](doc/DEPLOY.md) · [四层文档 / Architecture docs](doc/README.md) · [MCP 文档 / MCP docs](doc/layer2_translation.md)
 
 Harness 接入与验收 / Harness setup and verification · [DSH](comms/DSH.md) · [Codex](comms/CODEX_DEPLOY.md)
 
@@ -31,8 +31,8 @@ Harness 接入与验收 / Harness setup and verification · [DSH](comms/DSH.md) 
 
 1. 默认加载器为 **R.A.T.S. Keel**（工坊 ID `3835527459`）。按部署指南安装并启用 Keel 和 Bridge。已有独立 AnchorChain 的安装仍可使用。<br>
    **R.A.T.S. Keel** (Workshop ID `3835527459`) is the default loader. Follow the deployment guide to install and enable Keel and the bridge. Existing standalone AnchorChain installations remain supported. [Keel 工坊页 / Keel Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) · [部署指南 / Deployment guide](doc/DEPLOY.md)
-2. 关闭游戏，解压 Alpha ZIP，将 `dsh-spmcp` 放入 `Sea Power_Data/StreamingAssets`。详细步骤见包内 `README.md`。<br>
-   Close the game, extract the Alpha ZIP, and place `dsh-spmcp` in `Sea Power_Data/StreamingAssets`. See `README.md` in the ZIP for details.
+2. 关闭游戏，解压 Release ZIP，将 `dsh-spmcp` 放入 `Sea Power_Data/StreamingAssets`。详细步骤见包内 `README.md`。<br>
+   Close the game, extract the release ZIP, and place `dsh-spmcp` in `Sea Power_Data/StreamingAssets`. See `README.md` in the ZIP for details.
 3. 启动游戏。在支持本地 stdio MCP 的 AI 客户端里添加服务，让客户端启动 Python 脚本。任务编辑器从主菜单进入，战场工具需要先载入场景。<br>
    Start the game. Add the server to an AI client that supports local MCP over stdio so the client can launch the Python script. Use the mission editor from the main menu. Load a scenario to use battlefield tools.
 
@@ -72,9 +72,9 @@ MCP uses **stdio**. The Python adapter connects to the in-game bridge at `127.0.
 >
 > Use Sea Power MCP to check the connection, then list our surface ships and their unit IDs.
 
-Alpha 的直连工具可以读取原始游戏状态并下达指令。Watch 的 MCP 参数与 Bridge 当前契约存在差异，详见 [第二层文档](doc/layer2_translation.md)。
+直连工具可以读取原始游戏状态并下达指令。Watch 的 MCP 参数与 Bridge 当前契约存在差异，详见 [第二层文档](doc/layer2_translation.md)。
 
-The Alpha tools can read raw game state and issue orders directly. Some MCP Watch parameters differ from the current bridge contract. See the [MCP adapter notes](doc/layer2_translation.md).
+The direct MCP tools can read raw game state and issue orders. Some MCP Watch parameters differ from the current bridge contract. See the [MCP adapter notes](doc/layer2_translation.md).
 
 ### 任务编辑器 / Mission editor
 
@@ -92,7 +92,7 @@ The Alpha tools can read raw game state and issue orders directly. Some MCP Watc
 源码构建优先使用 Keel 自带的 `3835527459/lib/AnchorChain.keel.bin`。如果 Keel 安装在其他 Steam 库，可用 `ANCHORCHAIN_DLL` 指定程序集的绝对路径。<br>
 Source builds prefer the AnchorChain API shipped with Keel at `3835527459/lib/AnchorChain.keel.bin`. Set `ANCHORCHAIN_DLL` to the absolute assembly path if Keel is installed in a different Steam library. [源码构建与部署 / Build and deploy from source](doc/DEPLOY.md)
 
-## Alpha 1.1.1 更新 / Changes
+## Alpha 1.1.1 历史更新 / Previous changes
 
 - **部署检查 / Deployment diagnostics**：发行包新增 `harness/doctor.py`，逐项报告文件、提示词、运行入口、DSH 插件版本及本局绑定检查结果，保留当前会话与游戏闭环的人工验收项。<br>The package includes `harness/doctor.py` to check files, prompts, entry points, the loaded DSH plugin, and game-session binding. Actual session tools and the game round trip require manual verification.
 - **游戏内澄清 / In-game clarification**：提示词要求用正文提问，避免调用游戏界面无法显示的选择题卡片；sender 对缺失提示词和非游戏模式输出告警。<br>Prompts require text-only clarification. The sender warns about missing dialogue instructions and non-game modes.
@@ -104,7 +104,7 @@ Source builds prefer the AnchorChain API shipped with Keel at `3835527459/lib/An
 - **回复语言 / Reply language**：首轮隐藏提示要求按玩家输入语言回复，新会话首句起生效。<br>The first-turn prompt asks the assistant to reply in the player's input language, starting with a new session.
 - **部署说明 / Deployment instructions**：包内根 README 覆盖仅 MCP、DSH、Codex 和双后端部署，包含依赖、启动、只读验收和排错；修复 PowerShell 5.1 部署文档的 UTF-8 乱码。<br>The package README covers MCP-only, DSH, Codex, and dual-backend setup, dependencies, startup, read-only checks, and troubleshooting. PowerShell 5.1 deployment now preserves UTF-8 documentation.
 
-本版仍为 **Alpha**。GitHub Release 使用 **Latest** 作为下载入口。加载器单独安装，发行包排除加载器 DLL、凭据、会话和运行日志。<br>This remains an **Alpha** release. GitHub marks it as **Latest** for downloads. Install the loader separately. The package excludes loader DLLs, credentials, sessions, and runtime logs.
+加载器单独安装。发行 ZIP 包含 Bridge 和 MCP/Harness 文件。<br>Install the loader separately. The release ZIP contains the bridge and the MCP/Harness files.
 
 ## 架构 / Architecture
 
