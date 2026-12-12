@@ -40,12 +40,24 @@ namespace SeaPowerAgentBridge
             if (_sceneHookInstalled) return;
             _sceneHookInstalled = true;
             SceneManager.sceneLoaded += OnSceneLoadedClearTransition;
+            SceneManager.sceneUnloaded += OnSceneUnloadedClearTransition;
         }
 
         private static void OnSceneLoadedClearTransition(Scene scene, LoadSceneMode mode)
         {
-            _sceneTransitionActive = false;
-            _sceneTransitionAction = null;
+            ClearSceneTransition();
+        }
+
+        private static void OnSceneUnloadedClearTransition(Scene scene)
+        {
+            // Exiting a mission back to the main menu unloads "mission" onto the already-loaded
+            // persistent "background" scene without firing sceneLoaded.
+            if (_sceneTransitionActive
+                && string.Equals(_sceneTransitionAction, "mission/exit_to_menu", StringComparison.Ordinal)
+                && string.Equals(scene.name, "mission", StringComparison.Ordinal))
+            {
+                ClearSceneTransition();
+            }
         }
 
         internal static bool IsLoadScreenActive()
@@ -83,19 +95,34 @@ namespace SeaPowerAgentBridge
             return false;
         }
 
+        internal static bool IsSceneTransitionFlagActive()
+        {
+            if (!_sceneTransitionActive) return false;
+            double elapsed = (DateTime.UtcNow - _sceneTransitionStartedUtc).TotalSeconds;
+            if (elapsed >= SceneTransitionTimeoutSeconds)
+            {
+                ClearSceneTransition();
+                return false;
+            }
+            // Fallback if sceneUnloaded raced or mission already finished unloading to background.
+            if (string.Equals(_sceneTransitionAction, "mission/exit_to_menu", StringComparison.Ordinal)
+                && string.Equals(SceneManager.GetActiveScene().name, "background", StringComparison.Ordinal)
+                && !IsLoadScreenActive())
+            {
+                ClearSceneTransition();
+                return false;
+            }
+            return true;
+        }
+
         internal static void RequireNoSceneTransitionInProgress(string op)
         {
-            if (_sceneTransitionActive)
+            if (IsSceneTransitionFlagActive())
             {
                 double elapsed = (DateTime.UtcNow - _sceneTransitionStartedUtc).TotalSeconds;
-                if (elapsed < SceneTransitionTimeoutSeconds)
-                {
-                    throw new ApiException(409, "scene_transition_in_progress",
-                        op + " refused: scene transition '" + (_sceneTransitionAction ?? "unknown")
-                        + "' is already in progress (" + Math.Round(elapsed, 1) + "s elapsed)", true);
-                }
-                _sceneTransitionActive = false;
-                _sceneTransitionAction = null;
+                throw new ApiException(409, "scene_transition_in_progress",
+                    op + " refused: scene transition '" + (_sceneTransitionAction ?? "unknown")
+                    + "' is already in progress (" + Math.Round(elapsed, 1) + "s elapsed)", true);
             }
             if (IsLoadScreenActive())
             {
@@ -149,7 +176,7 @@ namespace SeaPowerAgentBridge
             o["messagePaused"] = hasInput && Singleton<InputHandler>.Instance.IsInMessagePauseMode;
             o["menuOpen"] = hasInput && Singleton<InputHandler>.Instance.menuOpen;
             o["savingAllowed"] = SaveLoadManager.IsSavingAllowed;
-            o["sceneTransitionInProgress"] = _sceneTransitionActive || IsLoadScreenActive();
+            o["sceneTransitionInProgress"] = IsSceneTransitionFlagActive() || IsLoadScreenActive() || IsSaveLoadInProgress();
 
             if (hasManager)
             {

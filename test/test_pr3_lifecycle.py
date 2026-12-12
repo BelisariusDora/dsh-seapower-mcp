@@ -210,9 +210,12 @@ class CSharpLifecycleInvariantsTests(unittest.TestCase):
 
     def test_extensions_mission_lifecycle_invariants(self):
         src = (ROOT / "src" / "Extensions.cs").read_text(encoding="utf-8")
-        # Reentrancy guard + sceneLoaded hook + LoadScreen/SaveLoad checks
+        # Reentrancy guard + sceneLoaded/sceneUnloaded hooks + LoadScreen/SaveLoad checks
         self.assertIn("RequireNoSceneTransitionInProgress(", src)
         self.assertIn("SceneManager.sceneLoaded += OnSceneLoadedClearTransition;", src)
+        self.assertIn("SceneManager.sceneUnloaded += OnSceneUnloadedClearTransition;", src)
+        self.assertIn("IsSceneTransitionFlagActive()", src)
+        self.assertIn('o["sceneTransitionInProgress"] = IsSceneTransitionFlagActive() || IsLoadScreenActive() || IsSaveLoadInProgress();', src)
         self.assertIn("ClearSceneTransition();", src)
         self.assertIn("IsSaveLoadInProgress()", src)
         # Native mid-mission load uses UnloadMissionAndReload, and exit uses ButtonExit_Click
