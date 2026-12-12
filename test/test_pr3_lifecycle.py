@@ -22,6 +22,7 @@ from ticket_store import TicketStore
 LIFECYCLE_WRITES = (
     "sp_mission_load",
     "sp_campaign_select",
+    "sp_campaign_ack",
     "sp_campaign_deploy",
     "sp_campaign_airborne",
     "sp_campaign_save",
@@ -130,7 +131,7 @@ class LifecycleIsolationTests(unittest.TestCase):
     def test_sp_raw_cannot_bypass_lifecycle_boundary(self):
         t_world = _ticket(["world"])
         bridge = _fake_bridge()
-        for path in ("/mission/load", "/campaign/play", "/campaign/load", "/campaign/deploy"):
+        for path in ("/mission/load", "/campaign/play", "/campaign/ack", "/campaign/load", "/campaign/deploy"):
             with self.assertRaisesRegex(ValueError, "lifecycle boundary", msg=path):
                 ticket_api.guard(t_world, "sp_raw", {"method": "POST", "path": path, "body": {}}, bridge)
         # Read-only GET on /mission and /campaign/deployment remains allowed.
@@ -162,7 +163,7 @@ class McpLifecycleDispatchTests(unittest.TestCase):
             m_call.assert_called_once_with("POST", "/campaign/load", {"path": "uk03.sav", "validate_only": True})
 
     def test_timeout_for_lifecycle_routes(self):
-        for path in ("/mission/load", "/mission/save", "/campaign/load", "/campaign/save", "/campaign/play"):
+        for path in ("/mission/load", "/mission/save", "/campaign/load", "/campaign/save", "/campaign/play", "/campaign/ack"):
             self.assertGreaterEqual(mcp_server.timeout_for(path), 30.0, path)
 
     def test_mission_and_campaign_tool_dispatch(self):
@@ -183,6 +184,10 @@ class McpLifecycleDispatchTests(unittest.TestCase):
              "POST", "/campaign/airborne", {"mode": "clear", "validate_only": True}),
             ("sp_campaign_select", {"index": 3, "validate_only": True},
              "POST", "/campaign/select", {"index": 3, "validate_only": True}),
+            ("sp_campaign_ack", {"action": "reinforcements"},
+             "POST", "/campaign/ack", {"action": "reinforcements"}),
+            ("sp_campaign_ack", {"action": "advance_timeline", "eventName": "Mission12", "validate_only": True},
+             "POST", "/campaign/ack", {"action": "advance_timeline", "eventName": "Mission12", "validate_only": True}),
             ("sp_campaign_play", {"validate_only": True},
              "POST", "/campaign/play", {"validate_only": True}),
             ("sp_campaign_save", {"name": "c1", "mark_as_last": False, "validate_only": True},

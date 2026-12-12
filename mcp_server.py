@@ -97,7 +97,7 @@ def timeout_for(path):
         return max(30.0, TIMEOUT)
     if head == "mission" and op in ("load", "save"):
         return max(30.0, TIMEOUT)
-    if head == "campaign" and op in ("load", "save", "play"):
+    if head == "campaign" and op in ("load", "save", "play", "ack"):
         return max(30.0, TIMEOUT)
     if head == "group":
         return max(30.0, TIMEOUT)
@@ -1325,6 +1325,14 @@ def t_campaign_select(args):
     return _write("/campaign/select", {
         "mission": args.get("mission"),
         "index": args.get("index"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_ack(args):
+    return _write("/campaign/ack", {
+        "action": args.get("action"),
+        "eventName": args.get("eventName"),
         "validate_only": args.get("validate_only"),
     })
 
@@ -3374,7 +3382,7 @@ TOOLS = [
         "name": "sp_campaign_deployment",
         "description": (
             "Read-only snapshot of the active linear-campaign screen state (zero disk side effects): "
-            "missions list, selected mission readiness and play-block reason, deployment zones with coordinates and assigned ships, "
+            "missions, reinforcementsPending, launchWarning, selected mission readiness and play-block reason, deployment zones with coordinates and assigned ships, "
             "force requirements, task forces and ship conditions, and starting airborne flight slots when campaign state INI exists."
         ),
         "inputSchema": {"type": "object", "properties": {}, "required": []},
@@ -3439,7 +3447,8 @@ TOOLS = [
         "name": "sp_campaign_select",
         "description": (
             "Lifecycle tool (excluded from tactical worker tickets): select an unlocked mission/event on the "
-            "linear-campaign timeline by eventName/title or mission index."
+            "linear-campaign timeline by eventName/title or mission index. For non-playable events, pass the exact "
+            "eventName in mission and check isComplete afterward."
         ),
         "inputSchema": {
             "type": "object",
@@ -3451,6 +3460,25 @@ TOOLS = [
             "required": [],
         },
         "handler": t_campaign_select,
+    },
+    {
+        "name": "sp_campaign_ack",
+        "description": (
+            "Lifecycle tool excluded from tactical worker tickets. Inspect sp_campaign_deployment first. "
+            "Use reinforcements to continue a pending reinforcement notice. For an active launchWarning, "
+            "copy its action and eventName to resume launch. Advancing the timeline can expire optional missions. "
+            "Launch anyway accepts unassigned aircraft."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["reinforcements", "advance_timeline", "launch_anyway"]},
+                "eventName": {"type": "string", "description": "Required for launch warnings. Omit for reinforcements."},
+                "validate_only": {"type": "boolean", "description": "Check the current prompt without accepting it."},
+            },
+            "required": ["action"],
+        },
+        "handler": t_campaign_ack,
     },
     {
         "name": "sp_campaign_play",

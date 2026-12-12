@@ -107,7 +107,7 @@ namespace SeaPowerAgentBridge
                     return 8000;
                 case "group": return 25000;
                 case "mission": return (op == "load" || op == "save") ? 20000 : 12000;
-                case "campaign": return (op == "load" || op == "save" || op == "play") ? 20000 : 15000;
+                case "campaign": return (op == "load" || op == "save" || op == "play" || op == "ack") ? 20000 : 15000;
                 case "environment": return 8000;
                 case "formations": return 12000;
                 case "camera": return 10000;
@@ -1193,6 +1193,11 @@ namespace SeaPowerAgentBridge
                         if (method != "POST") throw MethodNotAllowed(method, path, "POST");
                         return OnMain(delegate { return Campaign.SelectMission(req); });
                     }
+                    if (cOp == "ack")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.Acknowledge(req); });
+                    }
                     if (cOp == "play")
                     {
                         if (method != "POST") throw MethodNotAllowed(method, path, "POST");
@@ -1210,7 +1215,7 @@ namespace SeaPowerAgentBridge
                     }
                 }
                 throw new ApiException(404, "not_found",
-                    "expected /campaign/deployment, /campaign/deploy, /campaign/airborne, /campaign/select, /campaign/play, /campaign/load or /campaign/save", false);
+                    "expected /campaign/deployment, /campaign/deploy, /campaign/airborne, /campaign/select, /campaign/ack, /campaign/play, /campaign/load or /campaign/save", false);
             }
 
             if (head == "environment")

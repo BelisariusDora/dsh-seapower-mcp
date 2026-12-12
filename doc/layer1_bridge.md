@@ -51,7 +51,28 @@ HTTP → MiniHttp → Api.Dispatch → (Watch.Matches? Watch.Handle : DispatchCo
 - `ok` 为 `false` 时 HTTP 状态仍是 **200**（业务拒绝不是传输失败）；只有路由未捕获异常是 500，主线程超时是 504。
 - 每路由等待预算由 `DeadlineMs(method, path)` 给出（表驱动，见 `Api.cs`）：`/console` 4000、`/state|/taskforces|/time` 8000、`/units/{id}` 读 8000、`/units/{id}/{weapons,deck,airborne,decktasks,vertical,sub,land}` 12000、`/map/*` 15000（`units|unit-screen` 20000）、`/plot/course` 30000、`/plot/{draw,drawings,erase}` 45000、`/group/*` 25000、默认 15000。
 - 客户端预算必须**严格大于**桥侧预算（legacy 用 `TIMEOUT_FLOOR=25` 保证），否则超时会先断在客户端，看起来像"桥没回答"。
-- 写入口只有两处：`POST /units/{id}/{op}` 与 `POST /plot/*`、`POST /map/*`、`POST /time`、`POST /ui/hold`。
+- 写入口包括 `POST /units/{id}/{op}`、`POST /plot/*`、`POST /map/*`、`POST /time`、`POST /ui/hold` 和 `POST /campaign/*`。
+
+### 线性战役事件
+
+从 `GET /campaign/deployment` 的 `missions` 中找到已解锁的事件。简报和结局等非战斗事件的 `isMission` 为 `false`，`missionIndex` 为空。用完整的 `eventName` 选择，例如 `POST /campaign/select {"mission":"Mission4"}`。选择会触发游戏原生的阅读和解锁检查。若只想验证参数，加上 `"validate_only":true`。
+
+回执中的 `selected` 表示已选中，`isComplete` 才表示游戏已记录完成。若事件仍未完成，再次选择同一事件会重试游戏的阅读检查。已完成的事件不会重复结算。重新读取 `/campaign/deployment` 确认下一项已解锁。`POST /campaign/play` 只用于可玩的任务。
+
+### 战役提示与启动确认
+
+MCP 对应工具为 `sp_campaign_deployment`、`sp_campaign_ack` 和 `sp_campaign_play`，参数名与下列 HTTP 请求相同。确认和启动操作仅供战役控制端调用。
+
+部署前读取 `GET /campaign/deployment`。如果 `reinforcementsPending` 为 `true`，用 `POST /campaign/ack {"action":"reinforcements"}` 点击增援通知的“继续”。再读一次部署状态，确认通知已关闭并核对新的编组。此操作不会启动任务。
+
+若 `POST /campaign/play` 返回 `submitted:false`，读取回执或部署状态中的 `launchWarning`。只有当前任务的启动确认框位于最上层且能匹配游戏原生回调时才会返回提示。核对 `header`、`message` 和 `enabled` 后，按需要将该提示的 `action` 和 `eventName` 原样传给 `POST /campaign/ack`。
+
+| `action` | 游戏内操作 | 后果 |
+|---|---|---|
+| `advance_timeline` | 继续推进时间线 | 完成本任务后，提示中列出的支线将失效 |
+| `launch_anyway` | 仍然启动 | 接受未分配飞机的提示并继续启动 |
+
+这两个操作会直接恢复启动流程。检查返回的新提示或等待场景切换，避免重复提交 `/campaign/play`。所有确认都支持 `"validate_only":true`。HOLD 状态下只允许验证。接口不会自动确认其他弹窗。
 
 ## 5. 主线程之外的独立通道
 

@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Windows.Input;
 using Newtonsoft.Json.Linq;
 using SeaPower;
 using SeapowerUI.ViewModels;
@@ -146,6 +147,7 @@ namespace SeaPowerAgentBridge
             JObject o = new JObject();
             o["scene"] = Tok(scene);
             o["inLinearCampaign"] = inCampaign;
+            ReadCampaignPrompts(inCampaign ? vm : null, o);
 
             object lc = GetLinearCampaignInstance();
             o["campaignFilePath"] = Tok(ReadStringField(lc, "currentCampaignFilePath"));
@@ -817,13 +819,15 @@ namespace SeaPowerAgentBridge
                 throw new ApiException(400, "missing_field", "campaign/select requires 'mission' (name/eventName) or 'index'", false);
 
             LinearCampaignEvent matched = ResolveCampaignEvent(vm, missionArg, indexArg);
+            bool isMission = IsCampaignMission(matched);
             JObject o = new JObject();
             o["eventName"] = Tok(matched.EventName);
             o["title"] = Tok(GetEventTitle(matched));
-            o["isMission"] = IsCampaignMission(matched);
-            int mIdx = IsCampaignMission(matched) ? GetMissionIndex(matched) : -1;
+            o["isMission"] = isMission;
+            int mIdx = isMission ? GetMissionIndex(matched) : -1;
             o["missionIndex"] = mIdx >= 0 ? (JToken)new JValue(mIdx) : NullTok();
             o["isUnlocked"] = matched.IsUnlocked;
+            o["isComplete"] = matched.IsComplete;
 
             if (!matched.IsUnlocked)
             {
@@ -841,9 +845,14 @@ namespace SeaPowerAgentBridge
                 return o;
             }
 
+            // SetSelectedMission skips the event callback on same-node selection.
+            // Use the game's own view path, including its completion checks.
+            if (!isMission && !matched.IsComplete && object.ReferenceEquals(vm.SelectedMission, matched))
+                InvokeMethod(vm, "MarkEventAsViewed", new object[] { matched });
             InvokeMethod(vm, "SetSelectedMission", new object[] { matched, true });
             bool isSelected = object.ReferenceEquals(vm.SelectedMission, matched);
             o["selected"] = isSelected;
+            o["isComplete"] = matched.IsComplete;
             o["canPlay"] = vm.CanPlaySelectedMission;
             o["playBlockReason"] = Tok(NullIfEmpty(vm.SelectedMissionPlayBlockReason));
             if (!isSelected)
@@ -855,6 +864,126 @@ namespace SeaPowerAgentBridge
                 return o;
             }
             o["executed"] = true;
+            return o;
+        }
+
+        // =====================================================================
+        // 4b. POST /campaign/ack
+        // =====================================================================
+
+        private static LinearCampaignHistoricalReinforcementViewModel ReinforcementNotice(LinearCampaignMapViewModel vm)
+        {
+            return ReadField(vm, "_historicalReinforcementNotice") as LinearCampaignHistoricalReinforcementViewModel;
+        }
+
+        // The two game dialogs resume launch on opposite buttons. Match the
+        // actual callback, owner, selected event and window, never localized text.
+        private static JObject LaunchWarning(LinearCampaignMapViewModel vm, out ICommand command)
+        {
+            command = null;
+            if (vm == null || !IsCampaignMission(vm.SelectedMission)
+                || !Singleton<SeapowerUI.WindowHostManager>.InstanceExists(false)) return null;
+            SeapowerUI.WindowHost host = Singleton<SeapowerUI.WindowHostManager>.Instance.CurrentHost;
+            if (host == null || host.Windows == null || host.Windows.Count == 0) return null;
+            object box = host.Windows[host.Windows.Count - 1];
+            if (box == null || box.GetType().FullName != "SeapowerUI.ViewModels.MessageBoxViewModel") return null;
+            foreach (string button in new string[] { "Acknowledge", "Cancel" })
+            {
+                ICommand candidate = ReadProp(box, button + "Command") as ICommand;
+                Delegate handler = ReadField(candidate, "_execute") as Delegate;
+                if (handler == null || !object.ReferenceEquals(ReadField(handler.Target, "messageBox"), box)
+                    || !object.ReferenceEquals(ReadField(handler.Target, "<>4__this"), vm)
+                    || !object.ReferenceEquals(ReadField(handler.Target, "mission"), vm.SelectedMission)) continue;
+                string action;
+                if (button == "Acknowledge" && handler.Method.Name == "<ShowTimelineAdvanceWarning>b__0")
+                    action = "advance_timeline";
+                else if (button == "Cancel" && handler.Method.Name == "<ShowUnassignedAircraftNoAirbaseWarning>b__1")
+                    action = "launch_anyway";
+                else continue;
+                JObject warning = new JObject();
+                warning["action"] = action;
+                warning["eventName"] = Tok(vm.SelectedMission.EventName);
+                warning["header"] = Tok(ReadStringProp(box, "Header"));
+                warning["message"] = Tok(ReadStringProp(box, "Message"));
+                if (ReadBoolProp(box, button + "Enabled", false) && candidate.CanExecute(null))
+                    command = candidate;
+                warning["enabled"] = command != null;
+                return warning;
+            }
+            return null;
+        }
+
+        private static bool ReadCampaignPrompts(LinearCampaignMapViewModel vm, JObject o)
+        {
+            bool pending = vm != null && ReinforcementNotice(vm) != null;
+            ICommand unused;
+            JObject warning = LaunchWarning(vm, out unused);
+            o["reinforcementsPending"] = pending;
+            o["launchWarning"] = warning != null ? (JToken)warning : NullTok();
+            return pending || warning != null;
+        }
+
+        private static void FinishLaunchRequest(LinearCampaignMapViewModel vm, JObject o)
+        {
+            // A synchronous confirmation prompt stops launch before any scene load.
+            bool blocked = ReadCampaignPrompts(vm, o);
+            if (blocked) Extensions.ClearSceneTransition();
+            o["submitted"] = !blocked;
+        }
+
+        internal static JObject Acknowledge(JObject req)
+        {
+            RequireMain("campaign/ack");
+            RejectUnknown(req, "campaign/ack", new string[] { "action", "eventName", "validate_only" });
+            bool validateOnly = OptBool(req, "validate_only", false);
+            if (CommsBridge.Hold && !validateOnly)
+                throw new ApiException(409, "held", "operator HOLD is on", true);
+            Extensions.RequireNoSceneTransitionInProgress("campaign/ack");
+            LinearCampaignMapViewModel vm = RequireCampaignVm();
+            string action = OptStr(req, "action", null);
+            bool resumeLaunch = action != "reinforcements";
+            ICommand command;
+            if (!resumeLaunch)
+            {
+                if (OptStr(req, "eventName", null) != null)
+                    throw new ApiException(400, "bad_value", "reinforcements have no eventName argument", false);
+                LinearCampaignHistoricalReinforcementViewModel notice = ReinforcementNotice(vm);
+                if (notice == null)
+                    return Refusal("no campaign reinforcement notice is pending");
+                command = notice.ContinueCommand;
+            }
+            else
+            {
+                if (action != "advance_timeline" && action != "launch_anyway")
+                    throw new ApiException(400, "bad_value", "action must be reinforcements, advance_timeline or launch_anyway", false);
+                JObject warning = LaunchWarning(vm, out command);
+                if (warning == null || action != (string)warning["action"]
+                    || OptStr(req, "eventName", null) != (string)warning["eventName"])
+                    return Refusal("no active launch warning matches this action and eventName");
+                if (ReinforcementNotice(vm) != null || !vm.SelectedMission.IsUnlocked || vm.SelectedMission.IsComplete)
+                    return Refusal("selected mission cannot resume launch");
+            }
+            if (command == null || !command.CanExecute(null))
+                return Refusal("campaign notice cannot be acknowledged yet");
+            JObject o = new JObject();
+            o["action"] = action;
+            if (validateOnly)
+            {
+                o["validated"] = true;
+                o["executed"] = false;
+                ReadCampaignPrompts(vm, o);
+                return o;
+            }
+            if (resumeLaunch) Extensions.BeginSceneTransition("campaign/ack");
+            try { command.Execute(null); }
+            catch (Exception)
+            {
+                if (resumeLaunch) Extensions.ClearSceneTransition();
+                throw;
+            }
+            o["executed"] = true;
+            if (resumeLaunch) FinishLaunchRequest(vm, o);
+            else ReadCampaignPrompts(vm, o);
             return o;
         }
 
@@ -874,6 +1003,11 @@ namespace SeaPowerAgentBridge
             Extensions.RequireNoSceneTransitionInProgress("campaign/play");
 
             LinearCampaignMapViewModel vm = RequireCampaignVm();
+            if (ReinforcementNotice(vm) != null)
+                return Refusal("acknowledge the pending reinforcement notice with /campaign/ack first");
+            ICommand unused;
+            if (LaunchWarning(vm, out unused) != null)
+                return Refusal("a launch warning is already open, inspect /campaign/deployment");
             LinearCampaignEvent selectedEv = vm.SelectedMission;
             if (!IsCampaignMission(selectedEv))
                 return Refusal("no campaign mission is currently selected");
@@ -925,7 +1059,7 @@ namespace SeaPowerAgentBridge
             }
 
             o["executed"] = true;
-            o["submitted"] = true;
+            FinishLaunchRequest(vm, o);
             return o;
         }
 
