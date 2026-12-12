@@ -1,4 +1,4 @@
-// Extensions.cs - Tactical bridge extensions (PR 1 read-only telemetry + PR 2 tactical writes).
+// Extensions.cs - Tactical bridge extensions (PR 1 telemetry + PR 2 tactical writes + PR 3 mission lifecycle).
 //
 // C#5 only (/langversion:5): no string interpolation, no null-propagation, no expression-bodied members, no out var.
 
@@ -6,20 +6,828 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
+using Noesis;
 using SeaPower;
+using SeapowerUI;
+using SeapowerUI.ViewModels;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SeaPowerAgentBridge
 {
     internal static class Extensions
     {
         private const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        private const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
 
         private static readonly Regex MarkupRegex = new Regex("<[^>]+>", RegexOptions.Compiled);
         private static readonly Regex WhitespaceRegex = new Regex(@"\s+", RegexOptions.Compiled);
+        private static readonly char[] BadSaveChars = new char[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' };
+
+        // Bridge-level reentrancy guard for asynchronous scene loads / mission reloads / exits.
+        private static bool _sceneTransitionActive;
+        private static string _sceneTransitionAction;
+        private static DateTime _sceneTransitionStartedUtc;
+        private static bool _sceneHookInstalled;
+        private const double SceneTransitionTimeoutSeconds = 60.0;
+
+        private static void EnsureSceneHook()
+        {
+            if (_sceneHookInstalled) return;
+            _sceneHookInstalled = true;
+            SceneManager.sceneLoaded += OnSceneLoadedClearTransition;
+        }
+
+        private static void OnSceneLoadedClearTransition(Scene scene, LoadSceneMode mode)
+        {
+            _sceneTransitionActive = false;
+            _sceneTransitionAction = null;
+        }
+
+        internal static bool IsLoadScreenActive()
+        {
+            try
+            {
+                if (!Singleton<LoadScreen>.InstanceExists(false)) return false;
+                LoadScreen ls = Singleton<LoadScreen>.Instance;
+                if (ls == null) return false;
+                NoesisView view = ReadField(ls, "loadScreenView") as NoesisView;
+                if (view != null && view.gameObject != null && view.gameObject.activeInHierarchy)
+                    return true;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        internal static bool IsSaveLoadInProgress()
+        {
+            try
+            {
+                FieldInfo fi = typeof(SaveLoadManager).GetField("_saveLoadInProgress", AnyStatic);
+                if (fi != null)
+                {
+                    object v = fi.GetValue(null);
+                    if (v is bool && (bool)v) return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        internal static void RequireNoSceneTransitionInProgress(string op)
+        {
+            if (_sceneTransitionActive)
+            {
+                double elapsed = (DateTime.UtcNow - _sceneTransitionStartedUtc).TotalSeconds;
+                if (elapsed < SceneTransitionTimeoutSeconds)
+                {
+                    throw new ApiException(409, "scene_transition_in_progress",
+                        op + " refused: scene transition '" + (_sceneTransitionAction ?? "unknown")
+                        + "' is already in progress (" + Math.Round(elapsed, 1) + "s elapsed)", true);
+                }
+                _sceneTransitionActive = false;
+                _sceneTransitionAction = null;
+            }
+            if (IsLoadScreenActive())
+            {
+                throw new ApiException(409, "scene_transition_in_progress",
+                    op + " refused: game LoadScreen is currently active", true);
+            }
+            if (IsSaveLoadInProgress())
+            {
+                throw new ApiException(409, "scene_transition_in_progress",
+                    op + " refused: SaveLoadManager._saveLoadInProgress is true", true);
+            }
+        }
+
+        internal static void BeginSceneTransition(string action)
+        {
+            EnsureSceneHook();
+            _sceneTransitionActive = true;
+            _sceneTransitionAction = action;
+            _sceneTransitionStartedUtc = DateTime.UtcNow;
+        }
+
+        internal static void ClearSceneTransition()
+        {
+            _sceneTransitionActive = false;
+            _sceneTransitionAction = null;
+        }
+
+        // =====================================================================
+        // 0. Mission State, Events, Popups, Save & Load
+        // =====================================================================
+
+        internal static JObject MissionState()
+        {
+            RequireMain("mission");
+            JObject o = new JObject();
+            string scene = SceneManager.GetActiveScene().name;
+            string missionPath = Globals.currentMissionFilePath;
+            bool hasManager = Singleton<MissionManager>.InstanceExists(false);
+            bool hasInput = Singleton<InputHandler>.InstanceExists(false);
+            bool inMission = scene == "mission" && hasManager && Globals._playerTaskforce != null;
+
+            o["scene"] = Tok(scene);
+            o["inMission"] = inMission;
+            o["missionPath"] = Tok(missionPath);
+            o["missionName"] = string.IsNullOrEmpty(missionPath)
+                ? NullTok()
+                : (JToken)Tok(System.IO.Path.GetFileNameWithoutExtension(missionPath));
+            o["paused"] = inMission && GameTime.IsPaused();
+            o["timeCompression"] = inMission ? (JToken)GameTime.TimeCompression : (JToken)0;
+            o["elapsedSeconds"] = inMission ? GameTime.missionElapsedTime : 0.0;
+            o["messagePaused"] = hasInput && Singleton<InputHandler>.Instance.IsInMessagePauseMode;
+            o["menuOpen"] = hasInput && Singleton<InputHandler>.Instance.menuOpen;
+            o["savingAllowed"] = SaveLoadManager.IsSavingAllowed;
+            o["sceneTransitionInProgress"] = _sceneTransitionActive || IsLoadScreenActive();
+
+            if (hasManager)
+            {
+                MissionManager mm = Singleton<MissionManager>.Instance;
+                o["missionEnded"] = mm.MissionEnded;
+                object statusVal = ReadField(mm, "_missionStatus");
+                o["missionStatus"] = statusVal != null ? (JToken)Tok(statusVal.ToString()) : NullTok();
+
+                JArray objs = new JArray();
+                if (mm.Objectives != null)
+                {
+                    for (int i = 0; i < mm.Objectives.Count; i++)
+                    {
+                        MissionManager.MissionObjective ob = mm.Objectives[i];
+                        if (ob == null || ob.IsHidden) continue;
+                        JObject jo = new JObject();
+                        jo["id"] = Tok(ReadStringField(ob, "_id"));
+                        jo["text"] = Tok(CleanText(ob.Text));
+                        jo["status"] = ob.Status;
+                        jo["isMain"] = ReadBoolField(ob, "_isMain", false);
+                        jo["isCompleted"] = ReadBoolField(ob, "_isCompleted", false);
+                        jo["isFailed"] = ReadBoolField(ob, "_isFailed", false);
+                        jo["isCanceled"] = ReadBoolField(ob, "_isCanceled", false);
+                        jo["completedScore"] = ReadFloatField(ob, "_completedScore", 0f);
+                        jo["failedScore"] = ReadFloatField(ob, "_failedScore", 0f);
+                        objs.Add(jo);
+                    }
+                }
+                o["objectives"] = objs;
+            }
+            else
+            {
+                o["missionEnded"] = false;
+                o["missionStatus"] = NullTok();
+                o["objectives"] = new JArray();
+            }
+
+            if (Singleton<SeaPower.EventLog>.InstanceExists(false))
+            {
+                SeaPower.EventLog el = Singleton<SeaPower.EventLog>.Instance;
+                string brief = (el.MissionBriefing != null) ? el.MissionBriefing.Value : null;
+                o["briefing"] = Tok(CleanText(brief));
+                o["forecast"] = Tok(CleanText(el.Forecast));
+            }
+            else
+            {
+                o["briefing"] = NullTok();
+                o["forecast"] = NullTok();
+            }
+
+            return o;
+        }
+
+        internal static JObject MissionEvents(JObject query)
+        {
+            RequireMain("mission/events");
+            int limit = OptInt(query, "limit", 50);
+            if (limit < 1) limit = 1;
+            if (limit > 200) limit = 200;
+
+            JObject o = new JObject();
+            JArray items = new JArray();
+            int total = 0;
+
+            MainGameViewModel mg = Globals._mainGameViewModel;
+            if (mg != null && mg.EventLog != null && mg.EventLog.Alerts != null)
+            {
+                int count = mg.EventLog.Alerts.Count;
+                total = count;
+                int take = count < limit ? count : limit;
+                // Native EventLog stores newest alerts at index 0; return chronological (oldest->newest).
+                for (int i = take - 1; i >= 0; i--)
+                {
+                    Alert alert = mg.EventLog.Alerts[i];
+                    if (alert == null) continue;
+                    string raw = ReadAlertText(alert);
+                    string text = CleanText(raw);
+                    if (string.IsNullOrEmpty(text)) continue;
+                    JObject row = new JObject();
+                    row["index"] = i;
+                    row["seq"] = count - 1 - i;
+                    row["priority"] = alert.Priority;
+                    row["time"] = alert.Time.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                    row["text"] = text;
+                    items.Add(row);
+                }
+            }
+
+            o["total"] = total;
+            o["returned"] = items.Count;
+            o["events"] = items;
+            return o;
+        }
+
+        internal static JObject PopupsState()
+        {
+            RequireMain("mission/popups");
+            JObject o = new JObject();
+            bool hasInput = Singleton<InputHandler>.InstanceExists(false);
+            o["messagePaused"] = hasInput && Singleton<InputHandler>.Instance.IsInMessagePauseMode;
+            o["menuOpen"] = hasInput && Singleton<InputHandler>.Instance.menuOpen;
+
+            bool briefingOpen = false;
+            bool briefingCanPlay = false;
+            string briefingTitle = null;
+            if (Singleton<MenuSystemViewModel>.InstanceExists(false))
+            {
+                MenuSystemViewModel menu = Singleton<MenuSystemViewModel>.Instance;
+                MissionBriefView bv = menu.CurrentWindow as MissionBriefView;
+                if (bv != null)
+                {
+                    briefingOpen = true;
+                    MissionBriefViewModel bvm = bv.DataContext as MissionBriefViewModel;
+                    if (bvm != null)
+                    {
+                        briefingTitle = bvm.Title;
+                        briefingCanPlay = bvm.PlayCommand != null && bvm.PlayCommand.CanExecute(null);
+                    }
+                }
+            }
+            o["briefingOpen"] = briefingOpen;
+            o["briefingCanPlay"] = briefingCanPlay;
+            o["briefingTitle"] = Tok(CleanText(briefingTitle));
+
+            JArray modals = new JArray();
+            List<Modal> openModals = CollectOpenModals();
+            for (int i = 0; i < openModals.Count; i++)
+            {
+                Modal m = openModals[i];
+                JObject jm = new JObject();
+                jm["index"] = i;
+                jm["type"] = m.GetType().Name;
+                jm["actionMessage"] = Tok(CleanText(m.ActionMessage != null ? m.ActionMessage.ToString() : null));
+                jm["canExecutePrimary"] = m.ActionCommand != null && m.ActionCommand.CanExecute(null);
+
+                RichMissionMessageModal rich = m as RichMissionMessageModal;
+                if (rich != null)
+                {
+                    jm["hasSecondaryAction"] = rich.HasSecondaryAction;
+                    jm["secondaryActionMessage"] = Tok(CleanText(
+                        rich.SecondaryActionMessage != null ? rich.SecondaryActionMessage.ToString() : null));
+                    jm["canExecuteSecondary"] = rich.SecondaryActionCommand != null
+                        && rich.SecondaryActionCommand.CanExecute(null);
+                    jm["navalFrom"] = Tok(CleanText(rich.NavalMessageFrom));
+                    jm["navalTo"] = Tok(CleanText(rich.NavalMessageTo));
+                    jm["navalInfo"] = Tok(CleanText(rich.NavalMessageInfo));
+                    jm["navalSubject"] = Tok(CleanText(rich.NavalMessageSubject));
+                    jm["dateTimeGroup"] = Tok(CleanText(rich.NavalMessageDateTimeGroup));
+                    jm["argentinaHeading"] = Tok(CleanText(rich.ArgentinaMessageHeading));
+                    jm["objectivesHeader"] = Tok(CleanText(rich.MissionObjectivesHeader));
+                }
+                else
+                {
+                    jm["hasSecondaryAction"] = false;
+                }
+
+                JArray lines = new JArray();
+                List<string> textLines = new List<string>();
+                CollectVisualText(m, textLines, 0, 80);
+                for (int k = 0; k < textLines.Count; k++) lines.Add(textLines[k]);
+                jm["lines"] = lines;
+                modals.Add(jm);
+            }
+
+            o["modalCount"] = modals.Count;
+            o["modals"] = modals;
+            return o;
+        }
+
+        internal static JObject PopupAck(JObject req)
+        {
+            RequireMain("mission/popups/ack");
+            RejectUnknown(req, "popups/ack", new string[] { "action", "allow_choice", "validate_only" });
+            bool validateOnly = OptBool(req, "validate_only", false);
+            if (CommsBridge.Hold && !validateOnly)
+                throw new ApiException(409, "held", "operator HOLD is on", true);
+
+            string rawAction = OptStr(req, "action", null);
+            string action = string.IsNullOrEmpty(rawAction) ? "auto" : rawAction.ToLowerInvariant();
+            if (action != "auto" && action != "primary" && action != "secondary"
+                && action != "play_briefing" && action != "clear_flags")
+                throw new ApiException(400, "bad_value",
+                    "action must be one of auto, primary, secondary, play_briefing, clear_flags", false);
+            bool allowChoice = OptBool(req, "allow_choice", false);
+
+            JObject o = new JObject();
+            o["requestedAction"] = action;
+
+            // 1. Mission briefing screen Play button
+            if (action == "play_briefing" || action == "auto")
+            {
+                if (Singleton<MenuSystemViewModel>.InstanceExists(false))
+                {
+                    MissionBriefView bv = Singleton<MenuSystemViewModel>.Instance.CurrentWindow as MissionBriefView;
+                    MissionBriefViewModel bvm = bv != null ? (bv.DataContext as MissionBriefViewModel) : null;
+                    if (bvm != null && bvm.PlayCommand != null && bvm.PlayCommand.CanExecute(null))
+                    {
+                        o["target"] = "mission_briefing";
+                        if (validateOnly)
+                        {
+                            o["validated"] = true;
+                            o["executed"] = false;
+                            return o;
+                        }
+                        bvm.PlayCommand.Execute(null);
+                        o["executed"] = true;
+                        o["acknowledged"] = true;
+                        o["reason"] = "briefing_play";
+                        return o;
+                    }
+                }
+                if (action == "play_briefing")
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "no playable mission briefing screen is currently open";
+                    return o;
+                }
+            }
+
+            // 2. Open Modal window
+            List<Modal> modals = CollectOpenModals();
+            Modal top = modals.Count > 0 ? modals[modals.Count - 1] : null;
+            if (top != null && action != "clear_flags")
+            {
+                RichMissionMessageModal rich = top as RichMissionMessageModal;
+                bool hasChoice = rich != null && rich.HasSecondaryAction;
+                if (hasChoice && action == "auto" && !allowChoice)
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "modal offers a secondary choice; pass action='primary' or action='secondary'";
+                    o["primaryMessage"] = Tok(CleanText(top.ActionMessage != null ? top.ActionMessage.ToString() : null));
+                    o["secondaryMessage"] = Tok(CleanText(rich.SecondaryActionMessage != null ? rich.SecondaryActionMessage.ToString() : null));
+                    return o;
+                }
+
+                if (action == "secondary")
+                {
+                    if (rich == null || !rich.HasSecondaryAction || rich.SecondaryActionCommand == null
+                        || !rich.SecondaryActionCommand.CanExecute(null))
+                    {
+                        o["ok"] = false;
+                        o["refused"] = true;
+                        o["executed"] = false;
+                        o["error"] = "top modal has no executable secondary action";
+                        return o;
+                    }
+                    o["target"] = top.GetType().Name;
+                    if (validateOnly)
+                    {
+                        o["validated"] = true;
+                        o["executed"] = false;
+                        return o;
+                    }
+                    rich.SecondaryActionCommand.Execute(null);
+                    o["executed"] = true;
+                    o["acknowledged"] = true;
+                    o["reason"] = "modal_secondary";
+                    return o;
+                }
+
+                if (top.ActionCommand != null && top.ActionCommand.CanExecute(null))
+                {
+                    o["target"] = top.GetType().Name;
+                    if (validateOnly)
+                    {
+                        o["validated"] = true;
+                        o["executed"] = false;
+                        return o;
+                    }
+                    top.ActionCommand.Execute(null);
+                    o["executed"] = true;
+                    o["acknowledged"] = true;
+                    o["reason"] = "modal_primary";
+                    return o;
+                }
+            }
+
+            // 3. Fallback: clear message pause flags if requested
+            if (action == "clear_flags")
+            {
+                if (!Singleton<InputHandler>.InstanceExists(false))
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "InputHandler is not available";
+                    return o;
+                }
+                InputHandler ih = Singleton<InputHandler>.Instance;
+                if (validateOnly)
+                {
+                    o["validated"] = true;
+                    o["executed"] = false;
+                    o["messagePaused"] = ih.IsInMessagePauseMode;
+                    return o;
+                }
+                ih.IsInMessagePauseMode = false;
+                if (ih.IsInPauseMode != null) ih.IsInPauseMode.Value = false;
+                o["executed"] = true;
+                o["acknowledged"] = true;
+                o["reason"] = "message_flags_cleared";
+                return o;
+            }
+
+            o["ok"] = false;
+            o["refused"] = true;
+            o["executed"] = false;
+            o["error"] = "no active modal or briefing button to acknowledge";
+            return o;
+        }
+
+        internal static JObject MissionSave(JObject req)
+        {
+            RequireMain("mission/save");
+            RejectUnknown(req, "mission/save", new string[] { "name", "validate_only" });
+            bool validateOnly = OptBool(req, "validate_only", false);
+            if (CommsBridge.Hold && !validateOnly)
+                throw new ApiException(409, "held", "operator HOLD is on", true);
+
+            string name = ReqStrRequired(req, "mission/save", "name").Trim();
+            if (name.Length == 0 || name.Length > 120 || name.IndexOfAny(BadSaveChars) >= 0 || name.Contains(".."))
+                throw new ApiException(400, "bad_value",
+                    "name must be 1..120 characters and contain no path separators or '..'", false);
+            if (!name.EndsWith(".sav", StringComparison.OrdinalIgnoreCase))
+                name = name + ".sav";
+
+            JObject o = new JObject();
+            o["name"] = name;
+            o["loadPath"] = name;
+            o["savingAllowed"] = SaveLoadManager.IsSavingAllowed;
+
+            if (!SaveLoadManager.IsSavingAllowed)
+            {
+                o["ok"] = false;
+                o["refused"] = true;
+                o["executed"] = false;
+                o["error"] = "SaveLoadManager.IsSavingAllowed is false right now";
+                return o;
+            }
+            if (IsSaveLoadInProgress())
+            {
+                o["ok"] = false;
+                o["refused"] = true;
+                o["executed"] = false;
+                o["error"] = "SaveLoadManager._saveLoadInProgress is true; wait for the current save/load to finish";
+                return o;
+            }
+
+            if (validateOnly)
+            {
+                o["validated"] = true;
+                o["executed"] = false;
+                return o;
+            }
+
+            string savedPath = SaveLoadManager.SaveGame(name, SaveLoadManager.SaveType.InGame, false, null);
+            if (string.IsNullOrEmpty(savedPath))
+            {
+                o["ok"] = false;
+                o["refused"] = true;
+                o["executed"] = false;
+                o["saved"] = false;
+                o["filePath"] = NullTok();
+                o["error"] = "SaveLoadManager.SaveGame returned empty path (save skipped or already in progress)";
+                return o;
+            }
+            o["executed"] = true;
+            o["saved"] = true;
+            o["filePath"] = Tok(savedPath);
+            return o;
+        }
+
+        internal static JObject MissionLoad(JObject req)
+        {
+            RequireMain("mission/load");
+            RejectUnknown(req, "mission/load", new string[] { "path", "reload", "exit_to_menu", "force", "validate_only" });
+            bool validateOnly = OptBool(req, "validate_only", false);
+            if (CommsBridge.Hold && !validateOnly)
+                throw new ApiException(409, "held", "operator HOLD is on", true);
+
+            bool reload = OptBool(req, "reload", false);
+            bool exitToMenu = OptBool(req, "exit_to_menu", false);
+            bool force = OptBool(req, "force", false);
+            string pathArg = OptStr(req, "path", null);
+
+            int modes = (reload ? 1 : 0) + (exitToMenu ? 1 : 0) + (!string.IsNullOrEmpty(pathArg) ? 1 : 0);
+            if (modes != 1)
+                throw new ApiException(400, "bad_value",
+                    "specify exactly one of path, reload=true, or exit_to_menu=true", false);
+
+            RequireNoSceneTransitionInProgress("mission/load");
+
+            JObject o = new JObject();
+            bool hasManager = Singleton<MissionManager>.InstanceExists(false);
+            string scene = SceneManager.GetActiveScene().name;
+            o["sceneBefore"] = Tok(scene);
+
+            if (exitToMenu)
+            {
+                o["action"] = "exit_to_menu";
+                if (!hasManager || scene != "mission")
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "not currently in a mission";
+                    return o;
+                }
+                if (!Singleton<MenuSystemViewModel>.InstanceExists(false))
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "MenuSystemViewModel is not active; cannot invoke debrief exit path";
+                    return o;
+                }
+                MissionManager mm = Singleton<MissionManager>.Instance;
+                MissionDebriefViewModel existingDebrief = GetActiveDebriefViewModel();
+                if (mm.MissionEnded && existingDebrief == null)
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "mission already ended and MissionDebriefView is not the active window (ExitToMainMenu would be suppressed)";
+                    return o;
+                }
+                if (existingDebrief != null && ReadBoolField(existingDebrief, "_exitInProgress", false))
+                {
+                    throw new ApiException(409, "scene_transition_in_progress",
+                        "mission/load exit_to_menu refused: debrief exit is already in progress", true);
+                }
+
+                if (validateOnly)
+                {
+                    o["validated"] = true;
+                    o["executed"] = false;
+                    return o;
+                }
+
+                // MissionManager.ExitToMainMenu() only opens MissionDebriefView; actual scene
+                // unload and return to menu/campaign runs inside MissionDebriefViewModel.ButtonExit_Click().
+                MissionDebriefViewModel debriefVm = existingDebrief;
+                if (debriefVm == null)
+                {
+                    mm.ExitToMainMenu();
+                    debriefVm = GetActiveDebriefViewModel();
+                }
+                if (debriefVm == null)
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["partialWrite"] = true;
+                    o["error"] = "ExitToMainMenu did not produce an active MissionDebriefViewModel to unload the mission";
+                    return o;
+                }
+                SetField(debriefVm, "_restartMission", false);
+                BeginSceneTransition("mission/exit_to_menu");
+                try
+                {
+                    InvokeRequired(debriefVm, "ButtonExit_Click", new object[0]);
+                }
+                catch (Exception)
+                {
+                    ClearSceneTransition();
+                    throw;
+                }
+                o["executed"] = true;
+                o["submitted"] = true;
+                return o;
+            }
+
+            if (reload)
+            {
+                o["action"] = "reload";
+                if (!hasManager || scene != "mission")
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "cannot reload: no active mission loaded";
+                    return o;
+                }
+                if (string.IsNullOrEmpty(Globals.currentMissionFilePath))
+                {
+                    o["ok"] = false;
+                    o["refused"] = true;
+                    o["executed"] = false;
+                    o["error"] = "cannot reload: Globals.currentMissionFilePath is empty";
+                    return o;
+                }
+                if (validateOnly)
+                {
+                    o["validated"] = true;
+                    o["executed"] = false;
+                    return o;
+                }
+                BeginSceneTransition("mission/reload");
+                try
+                {
+                    Singleton<MissionManager>.Instance.UnloadMissionAndReload();
+                }
+                catch (Exception)
+                {
+                    ClearSceneTransition();
+                    throw;
+                }
+                o["executed"] = true;
+                o["submitted"] = true;
+                return o;
+            }
+
+            // Load a scenario INI or save file
+            string fullPath = ResolveAllowedMissionPath(pathArg);
+            o["action"] = "load";
+            o["resolvedPath"] = fullPath;
+
+            if (scene == "mission" && !force)
+            {
+                o["ok"] = false;
+                o["refused"] = true;
+                o["executed"] = false;
+                o["error"] = "a mission is currently running; call with exit_to_menu=true first or pass force=true";
+                return o;
+            }
+            if (scene == "mission" && !hasManager)
+            {
+                o["ok"] = false;
+                o["refused"] = true;
+                o["executed"] = false;
+                o["error"] = "MissionManager is unavailable while in mission scene; cannot safely unload current mission";
+                return o;
+            }
+
+            if (validateOnly)
+            {
+                o["validated"] = true;
+                o["executed"] = false;
+                return o;
+            }
+
+            BeginSceneTransition("mission/load");
+            try
+            {
+                Globals.OpenMission(fullPath);
+                if (scene == "mission")
+                {
+                    // Native mid-mission load path (InputHandler.OnUpdate): UnloadMissionAndReload()
+                    // attaches MissionManager.DoUnload(false) as preloadActions before calling DoLoad.
+                    Singleton<MissionManager>.Instance.UnloadMissionAndReload();
+                }
+                else
+                {
+                    MissionManager.DoLoad(null);
+                }
+            }
+            catch (Exception)
+            {
+                ClearSceneTransition();
+                throw;
+            }
+            o["executed"] = true;
+            o["submitted"] = true;
+            return o;
+        }
+
+        private static MissionDebriefViewModel GetActiveDebriefViewModel()
+        {
+            if (!Singleton<MenuSystemViewModel>.InstanceExists(false)) return null;
+            MissionDebriefView dv = Singleton<MenuSystemViewModel>.Instance.CurrentWindow as MissionDebriefView;
+            return dv != null ? (dv.DataContext as MissionDebriefViewModel) : null;
+        }
+
+        private static List<Modal> CollectOpenModals()
+        {
+            List<Modal> result = new List<Modal>();
+            if (!Singleton<WindowHostManager>.InstanceExists(false)) return result;
+            WindowHost host = Singleton<WindowHostManager>.Instance.CurrentHost;
+            if (host == null || host.Windows == null) return result;
+            for (int i = 0; i < host.Windows.Count; i++)
+            {
+                Modal m = host.Windows[i] as Modal;
+                if (m != null) result.Add(m);
+            }
+            return result;
+        }
+
+        private static void CollectVisualText(DependencyObject node, List<string> output, int depth, int maxLines)
+        {
+            if (node == null || depth > 20 || output.Count >= maxLines) return;
+            TextBlock tb = node as TextBlock;
+            if (tb != null)
+            {
+                string t = CleanText(tb.Text);
+                if (!string.IsNullOrEmpty(t) && (output.Count == 0 || output[output.Count - 1] != t))
+                    output.Add(t);
+            }
+            int children = 0;
+            try { children = VisualTreeHelper.GetChildrenCount(node); }
+            catch (Exception) { return; }
+            for (int i = 0; i < children && output.Count < maxLines; i++)
+            {
+                DependencyObject ch = null;
+                try { ch = VisualTreeHelper.GetChild(node, i); }
+                catch (Exception) { ch = null; }
+                CollectVisualText(ch, output, depth + 1, maxLines);
+            }
+        }
+
+        private static string ReadAlertText(Alert alert)
+        {
+            try
+            {
+                MethodInfo mi = alert.GetType().GetMethod("GetAlertText", AnyInst, null, new Type[0], null);
+                if (mi != null)
+                {
+                    object v = mi.Invoke(alert, null);
+                    if (v != null) return v.ToString();
+                }
+            }
+            catch (Exception) { }
+            return ReadStringField(alert, "_alertText");
+        }
+
+        private static string ResolveAllowedMissionPath(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                throw new ApiException(400, "missing_field", "path is required", false);
+
+            string streaming = System.IO.Path.GetFullPath(Application.streamingAssetsPath);
+            string saves = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.persistentDataPath, "Saves"));
+
+            string candidate;
+            if (System.IO.Path.IsPathRooted(raw))
+            {
+                candidate = System.IO.Path.GetFullPath(raw);
+            }
+            else
+            {
+                string inStreaming = System.IO.Path.GetFullPath(System.IO.Path.Combine(streaming, raw));
+                string inSaves = System.IO.Path.GetFullPath(System.IO.Path.Combine(saves, raw));
+                candidate = File.Exists(inStreaming) ? inStreaming : (File.Exists(inSaves) ? inSaves : inStreaming);
+            }
+
+            string ext = System.IO.Path.GetExtension(candidate);
+            if (!string.Equals(ext, ".ini", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(ext, ".sav", StringComparison.OrdinalIgnoreCase))
+                throw new ApiException(400, "bad_value", "path must end with .ini or .sav", false);
+
+            bool allowed = IsUnderDirectory(candidate, streaming) || IsUnderDirectory(candidate, saves);
+            if (!allowed)
+                throw new ApiException(403, "path_not_allowed",
+                    "mission path must reside under StreamingAssets or the Sea Power saves directory", false);
+
+            if (!File.Exists(candidate))
+                throw new ApiException(404, "mission_not_found", "mission file not found: " + candidate, false);
+
+            return candidate;
+        }
+
+        private static bool IsUnderDirectory(string filePath, string dirPath)
+        {
+            string normDir = dirPath.EndsWith(System.IO.Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                ? dirPath
+                : dirPath + System.IO.Path.DirectorySeparatorChar;
+            return filePath.StartsWith(normDir, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void SetField(object obj, string name, object value)
+        {
+            if (obj == null) return;
+            Type t = obj.GetType();
+            while (t != null)
+            {
+                FieldInfo f = t.GetField(name, AnyInst | BindingFlags.DeclaredOnly);
+                if (f != null) { f.SetValue(obj, value); return; }
+                t = t.BaseType;
+            }
+        }
 
         // =====================================================================
         // 1. Environment / Weather / Thermal Layer (Read-Only, Zero Side Effects)

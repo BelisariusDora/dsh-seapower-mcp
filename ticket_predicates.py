@@ -58,8 +58,8 @@ def task_contract(command, predicate):
         raise ValueError('tools must contain 1..64 API names, or ["*"] for business APIs')
     if tools != ['*']:
         registry = api_catalog.registry()
-        if any(t not in registry or not api_catalog.business(t) for t in tools):
-            raise ValueError('Unknown or worker-control API in tool scope')
+        if any(t not in registry or not api_catalog.tactical_wildcard(t) for t in tools):
+            raise ValueError('Unknown, lifecycle, or worker-control API in tool scope')
     resources = command.get('resources', ['world'])
     if not isinstance(resources, list) or not 1 <= len(resources) <= 32 or not all(isinstance(r,str) and 0 < len(r) <= 80 for r in resources):
         raise ValueError('resources must contain 1..32 short names; default world is exclusive')

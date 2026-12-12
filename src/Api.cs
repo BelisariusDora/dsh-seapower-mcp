@@ -106,6 +106,8 @@ namespace SeaPowerAgentBridge
                         || tail == "towed" || tail == "ecm") return 12000;
                     return 8000;
                 case "group": return 25000;
+                case "mission": return (op == "load" || op == "save") ? 20000 : 12000;
+                case "campaign": return (op == "load" || op == "save" || op == "play") ? 20000 : 15000;
                 case "environment": return 8000;
                 case "formations": return 12000;
                 case "camera": return 10000;
@@ -1121,6 +1123,96 @@ namespace SeaPowerAgentBridge
             }
 
             // ------------------------------------------------------- write routes
+            // Mission and campaign lifecycle routes live AFTER SessionRegistry.RequireStable so
+            // rebuild windows are always enforced (while menu/campaign scenes with StateNoWorld
+            // pass cleanly). Scene-transition reentrancy is enforced inside each lifecycle handler.
+            if (head == "mission")
+            {
+                if (seg.Length == 1)
+                {
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    return OnMain(delegate { return Extensions.MissionState(); });
+                }
+                string mOp = seg[1];
+                if (mOp == "events")
+                {
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    JObject eq = QueryObject(query);
+                    return OnMain(delegate { return Extensions.MissionEvents(eq); });
+                }
+                if (mOp == "popups")
+                {
+                    if (seg.Length == 2)
+                    {
+                        if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                        return OnMain(delegate { return Extensions.PopupsState(); });
+                    }
+                    if (seg.Length == 3 && seg[2] == "ack")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Extensions.PopupAck(req); });
+                    }
+                    throw new ApiException(404, "not_found", "expected /mission/popups or /mission/popups/ack", false);
+                }
+                if (mOp == "save")
+                {
+                    if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                    return OnMain(delegate { return Extensions.MissionSave(req); });
+                }
+                if (mOp == "load")
+                {
+                    if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                    return OnMain(delegate { return Extensions.MissionLoad(req); });
+                }
+                throw new ApiException(404, "not_found",
+                    "expected /mission, /mission/events, /mission/popups, /mission/popups/ack, /mission/save or /mission/load", false);
+            }
+
+            if (head == "campaign")
+            {
+                if (seg.Length == 1 || (seg.Length == 2 && seg[1] == "deployment"))
+                {
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    return OnMain(delegate { return Campaign.DeploymentState(); });
+                }
+                if (seg.Length == 2)
+                {
+                    string cOp = seg[1];
+                    if (cOp == "deploy")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.Deploy(req); });
+                    }
+                    if (cOp == "airborne")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.Airborne(req); });
+                    }
+                    if (cOp == "select")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.SelectMission(req); });
+                    }
+                    if (cOp == "play")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.PlaySelectedMission(req); });
+                    }
+                    if (cOp == "load")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.LoadCampaign(req); });
+                    }
+                    if (cOp == "save")
+                    {
+                        if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                        return OnMain(delegate { return Campaign.SaveCampaign(req); });
+                    }
+                }
+                throw new ApiException(404, "not_found",
+                    "expected /campaign/deployment, /campaign/deploy, /campaign/airborne, /campaign/select, /campaign/play, /campaign/load or /campaign/save", false);
+            }
+
             if (head == "environment")
             {
                 if (!isGet) throw MethodNotAllowed(method, path, "GET");

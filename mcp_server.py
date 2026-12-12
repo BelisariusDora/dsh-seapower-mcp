@@ -95,6 +95,10 @@ def timeout_for(path):
         if op == "course":
             return max(35.0, TIMEOUT)
         return max(30.0, TIMEOUT)
+    if head == "mission" and op in ("load", "save"):
+        return max(30.0, TIMEOUT)
+    if head == "campaign" and op in ("load", "save", "play"):
+        return max(30.0, TIMEOUT)
     if head == "group":
         return max(30.0, TIMEOUT)
     if head == "shot":
@@ -1253,6 +1257,97 @@ def t_group(args):
         if args.get(key) is not None and key not in body:
             body[key] = args[key]
     return call("POST", "/group/%s" % args["op"], body)
+
+
+def t_mission(args):
+    return call("GET", "/mission")
+
+
+def t_mission_events(args):
+    return _read("/mission/events", {"limit": args.get("limit")})
+
+
+def t_popups(args):
+    return call("GET", "/mission/popups")
+
+
+def t_popup_ack(args):
+    return _write("/mission/popups/ack", {
+        "action": args.get("action"),
+        "allow_choice": args.get("allow_choice"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_mission_save(args):
+    return _write("/mission/save", {
+        "name": args.get("name"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_mission_load(args):
+    return _write("/mission/load", {
+        "path": args.get("path"),
+        "reload": args.get("reload"),
+        "exit_to_menu": args.get("exit_to_menu"),
+        "force": args.get("force"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_deployment(args):
+    return call("GET", "/campaign/deployment")
+
+
+def t_campaign_deploy(args):
+    return _write("/campaign/deploy", {
+        "mode": args.get("mode"),
+        "assignments": args.get("assignments"),
+        "zone": args.get("zone"),
+        "ships": args.get("ships"),
+        "task_force": args.get("task_force"),
+        "unassign": args.get("unassign"),
+        "clear_first": args.get("clear_first"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_airborne(args):
+    return _write("/campaign/airborne", {
+        "mode": args.get("mode"),
+        "assignments": args.get("assignments"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_select(args):
+    return _write("/campaign/select", {
+        "mission": args.get("mission"),
+        "index": args.get("index"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_play(args):
+    return _write("/campaign/play", {
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_load(args):
+    return _write("/campaign/load", {
+        "path": args.get("path"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_campaign_save(args):
+    return _write("/campaign/save", {
+        "name": args.get("name"),
+        "mark_as_last": args.get("mark_as_last"),
+        "validate_only": args.get("validate_only"),
+    })
 
 
 def t_environment(args):
@@ -3186,6 +3281,221 @@ TOOLS = [
             "required": [],
         },
         "handler": t_camera,
+    },
+    {
+        "name": "sp_mission",
+        "description": (
+            "Read current mission metadata, victory/ended status, non-hidden mission objectives, "
+            "mission briefing text, forecast, pause/modal flags, scene transition status, and whether saving is allowed."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "handler": t_mission,
+    },
+    {
+        "name": "sp_mission_events",
+        "description": (
+            "Read recent player-visible Event Log messages (alerts) in chronological (oldest->newest) order "
+            "without exposing hidden object references. Each entry carries native slot `index` (0 = newest) "
+            "and monotonic `seq`; deduplicate across polls by `(time, text)` or `seq`, never `index > last`."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum recent events to return (default 50)."},
+            },
+            "required": [],
+        },
+        "handler": t_mission_events,
+    },
+    {
+        "name": "sp_popups",
+        "description": (
+            "Read currently open mission briefing screen or modal pop-up windows (including extracted "
+            "message text, naval header fields, and primary/secondary button labels)."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "handler": t_popups,
+    },
+    {
+        "name": "sp_popup_ack",
+        "description": (
+            "Acknowledge or dismiss an open mission briefing screen or modal pop-up. "
+            "Refuses choice modals on action='auto' unless action='primary' or 'secondary' is explicitly selected."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["auto", "primary", "secondary", "play_briefing", "clear_flags"],
+                           "description": "Which dismissal action to execute (default auto)."},
+                "allow_choice": {"type": "boolean", "description": "Allow auto-acking a modal that has a secondary button."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without dismissing."},
+            },
+            "required": [],
+        },
+        "handler": t_popup_ack,
+    },
+    {
+        "name": "sp_mission_save",
+        "description": "Save the currently running mission to a named Sea Power save file (.sav appended automatically if omitted).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Save name (no path separators or '..')."},
+                "validate_only": {"type": "boolean", "description": "Check whether saving is currently allowed without writing."},
+            },
+            "required": ["name"],
+        },
+        "handler": t_mission_save,
+    },
+    {
+        "name": "sp_mission_load",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): load a scenario INI or .sav file "
+            "(under StreamingAssets or saves), reload the current mission, or exit to the main menu/campaign via debrief exit. "
+            "Specify exactly one of path, reload=true, or exit_to_menu=true. Protected against concurrent scene transitions."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Scenario .ini or save .sav path (absolute or relative to StreamingAssets/saves)."},
+                "reload": {"type": "boolean", "description": "Reload the currently active mission in place."},
+                "exit_to_menu": {"type": "boolean", "description": "Exit the active mission to the main menu/campaign via MissionDebriefViewModel."},
+                "force": {"type": "boolean", "description": "Allow unloading and loading a new path directly while a mission is already running."},
+                "validate_only": {"type": "boolean", "description": "Validate path and state without loading."},
+            },
+            "required": [],
+        },
+        "handler": t_mission_load,
+    },
+    {
+        "name": "sp_campaign_deployment",
+        "description": (
+            "Read-only snapshot of the active linear-campaign screen state (zero disk side effects): "
+            "missions list, selected mission readiness and play-block reason, deployment zones with coordinates and assigned ships, "
+            "force requirements, task forces and ship conditions, and starting airborne flight slots when campaign state INI exists."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "handler": t_campaign_deployment,
+    },
+    {
+        "name": "sp_campaign_deploy",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): update ship deployment assignments on the linear-campaign screen. "
+            "Supports mode='auto', mode='reset', an explicit assignments map ({ship: zone_or_null}), or zone + ships / task_force (or unassign=true). "
+            "Rolls back to the previous ship plan if any requested placement mismatches."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["set", "auto", "reset"], "description": "Deployment action: set (default), auto, or reset."},
+                "assignments": {"type": "object", "description": "Map of ship instanceId/name -> zone id/label (or null/'none' to unassign)."},
+                "zone": {"type": "string", "description": "Target zone id or label when using ships or task_force."},
+                "ships": {"type": "array", "items": {"type": "string"}, "description": "List of ship instanceIds or names to assign to zone (or unassign)."},
+                "task_force": {"type": "string", "description": "Task force id or name whose surface ships should be assigned to zone (or unassigned)."},
+                "unassign": {"type": "boolean", "description": "When true with ships/task_force, removes those ships from deployment."},
+                "clear_first": {"type": "boolean", "description": "Reset current deployment before applying new assignments."},
+                "validate_only": {"type": "boolean", "description": "Resolve and validate without mutating deployment."},
+            },
+            "required": [],
+        },
+        "handler": t_campaign_deploy,
+    },
+    {
+        "name": "sp_campaign_airborne",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): configure Starting Airborne Flights (e.g., CAP) "
+            "for the selected linear-campaign mission. Use mode='auto', mode='clear', or explicit assignments."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["set", "auto", "clear"], "description": "Airborne tasking mode: set, auto, or clear."},
+                "assignments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "role_id": {"type": "string"},
+                            "slot_index": {"type": "integer"},
+                            "aircraft": {"type": "string"},
+                            "source": {"type": "string"},
+                            "loadout": {"type": "string"},
+                            "count": {"type": "integer", "minimum": 1},
+                        },
+                        "required": ["aircraft"],
+                    },
+                    "description": "Explicit starting airborne slot assignments.",
+                },
+                "validate_only": {"type": "boolean", "description": "Resolve and validate without saving."},
+            },
+            "required": [],
+        },
+        "handler": t_campaign_airborne,
+    },
+    {
+        "name": "sp_campaign_select",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): select an unlocked mission/event on the "
+            "linear-campaign timeline by eventName/title or mission index."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mission": {"type": "string", "description": "Mission eventName (e.g. 'Mission14') or title/fileName substring."},
+                "index": {"type": "integer", "description": "Numeric mission index (e.g. 14)."},
+                "validate_only": {"type": "boolean", "description": "Resolve without changing selection."},
+            },
+            "required": [],
+        },
+        "handler": t_campaign_select,
+    },
+    {
+        "name": "sp_campaign_play",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): launch the currently selected linear-campaign mission "
+            "after verifying deployment readiness, PlayCommand.CanExecute, and scene transition state."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "validate_only": {"type": "boolean", "description": "Check readiness without launching."},
+            },
+            "required": [],
+        },
+        "handler": t_campaign_play,
+    },
+    {
+        "name": "sp_campaign_load",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): load a linear-campaign save (.sav) or campaign "
+            "definition (.ini) from Saves/campaigns, Saves, or StreamingAssets. Refused while inside an active mission scene "
+            "(exit to menu first) or while a scene transition is in progress."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Campaign .sav or .ini path (absolute, or relative to Saves/campaigns, Saves, or StreamingAssets)."},
+                "validate_only": {"type": "boolean", "description": "Validate path and state without loading."},
+            },
+            "required": ["path"],
+        },
+        "handler": t_campaign_load,
+    },
+    {
+        "name": "sp_campaign_save",
+        "description": (
+            "Lifecycle tool (excluded from tactical worker tickets): save the active linear campaign to Saves/campaigns/<name>.sav."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Save file name (no path separators or '..')."},
+                "mark_as_last": {"type": "boolean", "description": "Mark as last campaign save (default true)."},
+                "validate_only": {"type": "boolean", "description": "Validate name and target path without writing."},
+            },
+            "required": ["name"],
+        },
+        "handler": t_campaign_save,
     },
 ]
 

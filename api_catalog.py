@@ -5,11 +5,13 @@ from pathlib import Path
 
 CONTROL = {'sp_ticket_create','sp_ticket_report','sp_ticket_destroy','sp_ticket_list',
            'sp_comms_send','sp_comms_window','sp_agent_panel'}
-READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_towed_sonar_state sp_ecm_state sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page sp_environment sp_formations'.split())
+LIFECYCLE = {'sp_mission_load','sp_campaign_select','sp_campaign_deploy','sp_campaign_airborne',
+             'sp_campaign_save','sp_campaign_load','sp_campaign_play'}
+READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_towed_sonar_state sp_ecm_state sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page sp_environment sp_formations sp_mission sp_mission_events sp_popups sp_campaign_deployment'.split())
 ALIASES = {'sp_speed':'sp_set_speed'}
 TOPICS = {'plot':'绘图 地图 画图 标记 圈 多边形 文字 路线 擦除 map draw drawing marker polygon text ring route erase',
           'deck':'甲板 航母 飞机 起飞 返航 挂载 launch aircraft airborne carrier deck recover rearm',
-          'units':'单位 编队 舰艇 航速 航向 移动 武器 交战 拦截 识别 雷达 声呐 拖曳 吊放 电子战 干扰 桅杆 相机 天气 温跃层 线导 断线 空化 状态 speed course move attack engage intercept vid identify track radar sonar towed dip ecm jam mast formation camera environment layer altitude cut_wires cavitation unit weapons',
+          'units':'单位 编队 舰艇 航速 航向 移动 武器 交战 拦截 识别 雷达 声呐 拖曳 吊放 电子战 干扰 桅杆 相机 天气 温跃层 任务 目标 弹窗 存档 战役 部署 线导 断线 空化 状态 speed course move attack engage intercept vid identify track radar sonar towed dip ecm jam mast formation camera environment layer mission objective popup save load campaign deploy airborne play altitude cut_wires cavitation unit weapons',
           'watch':'监视 条件 事件 watch event condition','time':'时间 暂停 倍率 time pause compression',
           'inspect':'检查 截图 反射 调试 raw inspect screenshot','comms':'通信 记录 会话 comms session'}
 NOTES = {
@@ -37,6 +39,10 @@ def registry():
 def business(name):
     return name not in CONTROL and not name.startswith(('sp_api_', 'sp_main_', '_sp_main_'))
 
+def tactical_wildcard(name):
+    """Business tools safe to grant to in-mission worker tickets (excludes cross-world/menu lifecycle tools)."""
+    return business(name) and name not in LIFECYCLE
+
 def domain(name):
     if name.startswith(('sp_plot_','sp_map_')):return 'plot'
     if name.startswith('sp_watch_'):return 'watch'
@@ -61,8 +67,8 @@ def find(args, tools=None):
         if terms and not any(term in haystack for term in terms):continue
         score=sum((5 if term in name else 1) for term in terms if term in haystack)
         schema=tool['inputSchema']
-        hits.append((score,{'name':name,'domain':group,'workerAllowed':business(name),
-            'readOnly':name in READ_ONLY,'required':schema.get('required',[]),
+        hits.append((score,{'name':name,'domain':group,'workerAllowed':tactical_wildcard(name),
+            'lifecycle':name in LIFECYCLE,'readOnly':name in READ_ONLY,'required':schema.get('required',[]),
             'summary':tool['description'][:220],'notes':NOTES.get(name,[])}))
     hits.sort(key=lambda row:(-row[0],row[1]['name']))
     return {'ok':True,'count':len(hits),'tools':[row[1] for row in hits[:limit]],
@@ -79,7 +85,7 @@ def describe(args, tools=None):
         if name not in tools or name.startswith('sp_api_'):raise ValueError('Unknown business tool: '+str(requested))
         tool=tools[name]
         result.append({'name':name,'description':tool['description'],'inputSchema':copy.deepcopy(tool['inputSchema']),
-                       'workerAllowed':business(name),'readOnly':name in READ_ONLY,
+                       'workerAllowed':tactical_wildcard(name),'lifecycle':name in LIFECYCLE,'readOnly':name in READ_ONLY,
                        'notes':NOTES.get(name,[]),'workflow':WORKFLOWS.get(domain(name),[])})
     return {'ok':True,'tools':result}
 
