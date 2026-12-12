@@ -94,8 +94,9 @@ namespace SeaPowerAgentBridge
         // answer for it.
         private static readonly string[] OpNames = new string[]
         {
-            "speed", "telegraph", "course", "move", "vertical", "attack", "fire",
-            "sonobuoy", "identify", "emcon", "radar", "sonar", "launch", "recover",
+            "speed", "telegraph", "course", "move", "vertical", "altitude", "attack", "engage", "fire",
+            "sonobuoy", "identify", "emcon", "radar", "sonar", "towed", "dip_sonar", "ecm",
+            "masts", "cut_wires", "cavitation", "launch", "recover",
             "abort", "rearm", "ceasefire", "rtb", "waypointClear"
         };
 
@@ -309,6 +310,24 @@ namespace SeaPowerAgentBridge
                 case "sonobuoy":
                     return Air;
 
+                // Absolute altitude in feet/meters is for airborne platforms; submarines use vertical.
+                case "altitude":
+                    return Air;
+
+                // Submarine-only mast, wire-torpedo, and cavitation controls.
+                case "masts":
+                case "cut_wires":
+                case "cavitation":
+                    return Klass.Sub;
+
+                // Dipping sonar tasks are helicopter-only.
+                case "dip_sonar":
+                    return Klass.Rotary;
+
+                // Towed / variable-depth sonars live on surface hulls, submarines, and dipping helicopters.
+                case "towed":
+                    return Klass.Surface | Klass.Sub | Klass.Rotary;
+
                 // Only these four override the stub, so only these four do anything.
                 case "telegraph":
                     return Klass.Surface | Klass.Sub | Klass.FixedWing | Klass.Bio;
@@ -339,6 +358,7 @@ namespace SeaPowerAgentBridge
                 // specific answer further down (404 ammo_not_found), so only the class is
                 // decided here.
                 case "attack":
+                case "engage":
                 case "fire":
                 case "rearm":
                     return Platforms;
@@ -349,6 +369,7 @@ namespace SeaPowerAgentBridge
                 case "emcon":
                 case "radar":
                 case "sonar":
+                case "ecm":
                 case "ceasefire":
                 case "rtb":
                 case "waypointClear":
@@ -371,7 +392,18 @@ namespace SeaPowerAgentBridge
                     return "Vessel / Submarine / Aircraft / Biologic only: ObjectBase.setTelegraph(int) is an empty stub (IL: a single ret), so LandUnit and Helicopter answer 200 and change nothing";
                 case "vertical":
                     return "per mode: depth | periscope | preset_depth | push_waypoints are submarine-only, preset_height is aircraft/helicopter-only; the mode is not visible to Refuse, so Api.cs keeps that split";
+                case "altitude":
+                    return "Aircraft and Helicopter only: absolute altitude in feet/meters above sea level (submarines use vertical)";
+                case "masts":
+                case "cut_wires":
+                case "cavitation":
+                    return "Submarine only: periscope/radar/ESM/snorkel masts, torpedo wires, and cavitation policy belong to SeaPower.Submarine";
+                case "dip_sonar":
+                    return "Helicopter only: dipping sonar waypoint tasks apply only to rotary-wing ASW aircraft";
+                case "towed":
+                    return "Vessel, Submarine, and Helicopter: platforms that may fit a towed or dipping sonar array; actual fit is checked by HasTowedSonar()";
                 case "attack":
+                case "engage":
                     return "platforms with a weapons fit; the fit itself is not examined here";
                 case "fire":
                     return "platforms with a weapons fit; ammunition is checked later (404 ammo_not_found)";
@@ -387,6 +419,7 @@ namespace SeaPowerAgentBridge
                 case "emcon":
                 case "radar":
                 case "sonar":
+                case "ecm":
                     return "any commandable platform; sensor fit is equipment and is not examined here";
                 case "ceasefire":
                 case "rtb":

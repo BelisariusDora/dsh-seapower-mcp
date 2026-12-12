@@ -5,13 +5,15 @@
 param(
     [switch]$Deploy,
     # Optional DLL path. The PDB and build stamp are written next to it.
-    [string]$Out = ''
+    [string]$Out = '',
+    # Optional Sea Power game directory (defaults to two levels above this script).
+    [string]$GameRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
-$here     = $PSScriptRoot                      # tools\spmcp_v2
-$gameRoot = Split-Path -Parent (Split-Path -Parent $here)   # Sea Power
+$here     = $PSScriptRoot                      # tools\spmcp_v2 or standalone repo
+$gameRoot = if ($GameRoot -ne '') { (Resolve-Path -LiteralPath $GameRoot).Path } else { Split-Path -Parent (Split-Path -Parent $here) }   # Sea Power
 $managed  = Join-Path $gameRoot 'Sea Power_Data\Managed'
 $src      = Join-Path $here 'src'
 $outDir   = Join-Path $here 'build'
@@ -28,18 +30,19 @@ if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 
 $steamApps = Split-Path -Parent (Split-Path -Parent $gameRoot)
 $workshop = Join-Path $steamApps 'workshop\content\1286220'
+$localKeelAnchor = Join-Path $gameRoot 'Sea Power_Data\StreamingAssets\SeaPowerKeel\lib\AnchorChain.keel.bin'
 $keelAnchor = Join-Path $workshop '3835527459\lib\AnchorChain.keel.bin'
 $legacyAnchor = Join-Path $workshop '3380210757\AnchorChain.dll'
 $anchorDll = $env:ANCHORCHAIN_DLL
 if (-not $anchorDll) {
-    foreach ($candidate in @($keelAnchor, $legacyAnchor)) {
+    foreach ($candidate in @($localKeelAnchor, $keelAnchor, $legacyAnchor)) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $anchorDll = $candidate
             break
         }
     }
     if (-not $anchorDll) {
-        throw "AnchorChain API not found. Looked for '$keelAnchor' and '$legacyAnchor'. Set ANCHORCHAIN_DLL to the library from your loader installation."
+        throw "AnchorChain API not found. Looked for '$localKeelAnchor', '$keelAnchor' and '$legacyAnchor'. Set ANCHORCHAIN_DLL to the library from your loader installation."
     }
 }
 if (-not (Test-Path -LiteralPath $anchorDll -PathType Leaf)) {

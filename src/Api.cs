@@ -102,9 +102,13 @@ namespace SeaPowerAgentBridge
                     // their own last segment too.
                     if (tail == "weapons" || tail == "deck" || tail == "airborne"
                         || tail == "decktasks" || tail == "vertical"
-                        || tail == "sub" || tail == "land") return 12000;
+                        || tail == "sub" || tail == "land"
+                        || tail == "towed" || tail == "ecm") return 12000;
                     return 8000;
                 case "group": return 25000;
+                case "environment": return 8000;
+                case "formations": return 12000;
+                case "camera": return 10000;
                 case "probe": return 20000;
                 case "session": return 12000;
                 case "tracks": return 15000;
@@ -1030,6 +1034,18 @@ namespace SeaPowerAgentBridge
                         if (op == "sub") return OnMain(delegate { return GuardedRead(id, "sub", Sub); });
                         return OnMain(delegate { return GuardedRead(id, "waypoints", Waypoints); });
                     }
+                    if (op == "towed")
+                    {
+                        if (isGet) return OnMain(delegate { return GuardedRead(id, "towed", TowedRead); });
+                        if (method != "POST") throw MethodNotAllowed(method, path, "GET, POST");
+                        return OnMain(delegate { return UnitCommand(id, op, req); });
+                    }
+                    if (op == "ecm")
+                    {
+                        if (isGet) return OnMain(delegate { return GuardedRead(id, "ecm", EcmRead); });
+                        if (method != "POST") throw MethodNotAllowed(method, path, "GET, POST");
+                        return OnMain(delegate { return UnitCommand(id, op, req); });
+                    }
                     // PR3 (ground units): the read surface LandRead implements. Every entry it
                     // exposes takes an ObjectBase, so the id lookup runs through the same gate as
                     // every other read (GuardedRead: player-picture 404 first, then the intel
@@ -1105,6 +1121,37 @@ namespace SeaPowerAgentBridge
             }
 
             // ------------------------------------------------------- write routes
+            if (head == "environment")
+            {
+                if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                JObject eq = QueryObject(query);
+                return OnMain(delegate { return Extensions.EnvironmentState(eq); });
+            }
+
+            if (head == "formations")
+            {
+                if (seg.Length == 1)
+                {
+                    if (!isGet) throw MethodNotAllowed(method, path, "GET");
+                    return OnMain(delegate { return Extensions.FormationsRead(); });
+                }
+                if (seg.Length == 2 && seg[1] == "edit")
+                {
+                    if (method != "POST") throw MethodNotAllowed(method, path, "POST");
+                    return OnMain(delegate { return Extensions.FormationEdit(req); });
+                }
+                throw new ApiException(404, "not_found", "expected /formations or /formations/edit", false);
+            }
+
+            if (head == "camera")
+            {
+                if (seg.Length != 1)
+                    throw new ApiException(404, "not_found", "expected /camera", false);
+                if (isGet) return OnMain(delegate { return Extensions.CameraRead(); });
+                if (method != "POST") throw MethodNotAllowed(method, path, "GET, POST");
+                return OnMain(delegate { return Extensions.CameraCommand(req); });
+            }
+
             if (head == "group")
             {
                 if (seg.Length != 2)
@@ -1457,6 +1504,8 @@ namespace SeaPowerAgentBridge
                 o["distToWaypointNm"] = SafeNum(u.GetDistToCurrentActiveWaypointInMiles());
                 o["orderText"] = SafeStr(Rx(u, "CurrentOrderText"));
                 o["orderFeedback"] = SafeStr(Rx(u, "OrderFeedbackText"));
+                o["damage"] = Extensions.BuildUnitDamageDetail(u);
+                o["fuel"] = Extensions.BuildUnitFuelDetail(u);
             }
             else
             {
@@ -1477,6 +1526,8 @@ namespace SeaPowerAgentBridge
                 o["orderText"] = null;
                 o["orderFeedback"] = null;
                 o["orderRedacted"] = true;
+                o["damage"] = JValue.CreateNull();
+                o["fuel"] = JValue.CreateNull();
             }
             return o;
         }
@@ -1553,6 +1604,7 @@ namespace SeaPowerAgentBridge
             {
                 o["positionSource"] = "truth";
             }
+            Extensions.AppendUnitHealthSummary(u, o, posAllowed);
             return o;
         }
 
@@ -1665,7 +1717,7 @@ namespace SeaPowerAgentBridge
         /// -1 is deliberately distinguishable from 0: "nothing queued" and "cannot tell" are
         /// different answers and the caller must not have to guess which one it got.
         /// </summary>
-        private static int TaskCount(ObjectBase u)
+        internal static int TaskCount(ObjectBase u)
         {
             try
             {
@@ -1749,7 +1801,7 @@ private static bool IsRefused(JToken result)
                 return "target relationship is unknown; pass force=true to engage an unclassified contact";
             return null;
         }
-        private static string RelationshipOf(ObjectBase a, ObjectBase b)
+        internal static string RelationshipOf(ObjectBase a, ObjectBase b)
         {
             try
             {
@@ -2089,6 +2141,9 @@ private static bool IsRefused(JToken result)
                 if (prop.Name == "ids" || prop.Name == "tf" || prop.Name == "side" || prop.Name == "assign") continue;
                 unitReq[prop.Name] = prop.Value;
             }
+            if (ReqBool(unitReq, "formation", false) || ReqBool(unitReq, "formation_attack", false))
+                throw new ApiException(400, "bad_value",
+                    "group commands cannot combine with formation=true; pass individual unit ids or command the formation leader directly", false);
 
             JArray results = new JArray();
             int okCount = 0;
@@ -2177,6 +2232,7 @@ private static bool IsRefused(JToken result)
             if (op == "move") return new string[] { "lat", "lon", "height_state" };
             if (op == "vertical") return new string[] { "mode", "meters", "preset", "update_waypoints", "index", "allow_beyond_measured" };
             if (op == "attack") return new string[] { "target", "ammo", "shots", "force", "allow_neutral", "auto_ammo", "validate_only" };
+            if (op == "engage") return new string[] { "track_id", "target", "ammo", "formation", "simple", "append", "ammo_type", "salvo", "allow_neutral", "allow_unknown", "force", "validate_only" };
             // Position fire. No target id: the round goes at a place, which is what a player does
             // by clicking the plot when there is no firing solution yet.
             if (op == "fire") return new string[] { "lat", "lon", "ammo", "shots", "priority", "validate_only" };
@@ -2194,14 +2250,20 @@ private static bool IsRefused(JToken result)
             if (op == "radars") return new string[] { "role", "state", "formation", "sync_flag", "validate_only" };
             if (op == "rudder") return new string[] { "angle", "validate_only" };
             if (op == "heading") return new string[] { "heading", "max_rudder", "smoothness", "validate_only" };
-            if (op == "identify") return new string[] { "target" };
+            if (op == "identify") return new string[] { "track_id", "target", "formation", "validate_only" };
             if (op == "emcon" || op == "radar" || op == "sonar") return new string[] { "on" };
             if (op == "launch") return new string[] { "aircraft", "loadout", "squadron", "require_exact_loadout", "launch_count", "mission" };
             if (op == "recover") return new string[] { "aircraft", "all", "fallback_all" };
             if (op == "abort") return new string[] { "task", "all", "delayed", "unsafe_immediate" };
             if (op == "rearm") return new string[] { "reload_broken" };
             if (op == "ceasefire") return new string[] { "report", "clear_order", "formation_check", "stop_jamming", "air_formation_check", "clear_attack_tasks" };
-            if (op == "altitude") return new string[] { "feet", "meters" };
+            if (op == "altitude") return new string[] { "feet", "meters", "formation", "validate_only" };
+            if (op == "masts") return new string[] { "periscope", "radar", "esm", "snorkel", "retract_all", "validate_only" };
+            if (op == "cut_wires") return new string[] { "validate_only" };
+            if (op == "cavitation") return new string[] { "forbid", "validate_only" };
+            if (op == "towed") return new string[] { "action", "active", "below_layer", "formation", "validate_only" };
+            if (op == "dip_sonar") return new string[] { "lat", "lon", "clear_existing", "validate_only" };
+            if (op == "ecm") return new string[] { "action", "target", "lat", "lon", "validate_only" };
             if (op == "rtb") return new string[0];
             if (op == "waypointClear") return new string[0];
             return null; // unknown op - the dispatch switch reports it
@@ -2347,8 +2409,9 @@ private static bool IsRefused(JToken result)
             if (op == "speed")
             {
                 RequireField(req, "speed", "knots");
-                // A ship cannot make 500 knots and cannot make negative way in reverse.
-                ReqFloatIn(req, "knots", 0f, -10f, 80f);
+                // Pure-data ceiling covers supersonic aircraft; surface/sub hulls are bounded
+                // to -10..80 knots once the unit type is resolved in UnitCommand.
+                ReqFloatIn(req, "knots", 0f, -10f, 2500f);
             }
             else if (op == "course")
             {
@@ -2415,6 +2478,35 @@ private static bool IsRefused(JToken result)
                 ReqIntIn(req, "shots", 1, -1, 1000);
                 ReqStr(req, "ammo", null);
             }
+            else if (op == "engage")
+            {
+                JToken engTrack = Present(req, "track_id");
+                JToken engTarget = Present(req, "target");
+                if (engTrack == null && engTarget == null)
+                    throw new ApiException(400, "missing_field",
+                        "op 'engage' requires either 'track_id' or 'target'", false);
+                if (engTrack != null && engTarget != null)
+                    throw new ApiException(400, "bad_value",
+                        "op 'engage' accepts either 'track_id' or 'target', not both", false);
+                if (engTrack != null) ReqIntIn(req, "track_id", 0, 1, int.MaxValue);
+                if (engTarget != null) RequireIntField(req, "engage", "target");
+                bool engForm = ReqBool(req, "formation", false);
+                bool engSimple = ReqBool(req, "simple", false);
+                if (engForm && engSimple)
+                    throw new ApiException(400, "bad_value",
+                        "cannot set both formation=true and simple=true", false);
+                ReqBool(req, "append", false);
+                ReqBool(req, "allow_neutral", false);
+                ReqBool(req, "allow_unknown", false);
+                ReqBool(req, "force", false);
+                ReqBool(req, "validate_only", false);
+                ReqIntIn(req, "salvo", 1, -1, 100);
+                ReqStr(req, "ammo", null);
+                string ammoType = ReqStr(req, "ammo_type", null);
+                if (ammoType != null && !Extensions.IsValidAmmoTypeName(ammoType))
+                    throw new ApiException(400, "bad_value",
+                        "unknown ammo_type '" + ammoType + "'; expected one of " + Extensions.ValidAmmoTypeList(), false);
+            }
             else if (op == "fire")
             {
                 // A place, not a unit. ammo is REQUIRED here: GetDefaultAmmunitionForEngage needs
@@ -2465,8 +2557,86 @@ private static bool IsRefused(JToken result)
             }
             else if (op == "identify")
             {
-                RequireField(req, "identify", "target");
-                RequireIntField(req, "identify", "target");
+                JToken idTrack = Present(req, "track_id");
+                JToken idTarget = Present(req, "target");
+                if (idTrack == null && idTarget == null)
+                    throw new ApiException(400, "missing_field",
+                        "op 'identify' requires either 'track_id' or 'target'", false);
+                if (idTrack != null && idTarget != null)
+                    throw new ApiException(400, "bad_value",
+                        "op 'identify' accepts either 'track_id' or 'target', not both", false);
+                if (idTrack != null) ReqIntIn(req, "track_id", 0, 1, int.MaxValue);
+                if (idTarget != null) RequireIntField(req, "identify", "target");
+                ReqBool(req, "formation", false);
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "altitude")
+            {
+                JToken tFeet = Present(req, "feet");
+                JToken tMeters = Present(req, "meters");
+                if (tFeet == null && tMeters == null)
+                    throw new ApiException(400, "missing_field",
+                        "op 'altitude' requires 'feet' or 'meters' (absolute altitude above sea level)", false);
+                if (tFeet != null && tMeters != null)
+                    throw new ApiException(400, "bad_value",
+                        "op 'altitude' accepts either 'feet' or 'meters', not both", false);
+                if (tFeet != null) ReqFloatIn(req, "feet", 0f, 0f, 100000f);
+                if (tMeters != null) ReqFloatIn(req, "meters", 0f, 0f, 30480f);
+                ReqBool(req, "formation", false);
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "masts")
+            {
+                ReqBool(req, "retract_all", false);
+                if (Present(req, "periscope") != null) ReqBool(req, "periscope", false);
+                if (Present(req, "radar") != null) ReqBool(req, "radar", false);
+                if (Present(req, "esm") != null) ReqBool(req, "esm", false);
+                if (Present(req, "snorkel") != null) ReqBool(req, "snorkel", false);
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "cut_wires")
+            {
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "cavitation")
+            {
+                RequireField(req, "cavitation", "forbid");
+                ReqBool(req, "forbid", true);
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "towed")
+            {
+                string ta = ReqStr(req, "action", null);
+                if (ta != null)
+                {
+                    string tan = ta.Trim().ToLowerInvariant();
+                    if (tan != "deploy" && tan != "retract")
+                        throw new ApiException(400, "bad_value", "towed action must be 'deploy' or 'retract'", false);
+                }
+                if (Present(req, "active") != null) ReqBool(req, "active", false);
+                if (Present(req, "below_layer") != null) ReqBool(req, "below_layer", false);
+                ReqBool(req, "formation", false);
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "dip_sonar")
+            {
+                RequireField(req, "dip_sonar", "lat");
+                RequireField(req, "dip_sonar", "lon");
+                ReqFloatIn(req, "lat", 0f, -90f, 90f);
+                ReqFloatIn(req, "lon", 0f, -180f, 180f);
+                ReqBool(req, "clear_existing", false);
+                ReqBool(req, "validate_only", false);
+            }
+            else if (op == "ecm")
+            {
+                RequireField(req, "ecm", "action");
+                string ea = ReqStr(req, "action", "").Trim().ToLowerInvariant();
+                if (ea != "jam" && ea != "cease")
+                    throw new ApiException(400, "bad_value", "ecm action must be 'jam' or 'cease'", false);
+                if (Present(req, "target") != null) RequireIntField(req, "ecm", "target");
+                if (Present(req, "lat") != null) ReqFloatIn(req, "lat", 0f, -90f, 90f);
+                if (Present(req, "lon") != null) ReqFloatIn(req, "lon", 0f, -180f, 180f);
+                ReqBool(req, "validate_only", false);
             }
             else if (op == "emcon" || op == "radar" || op == "sonar")
             {
@@ -2617,6 +2787,14 @@ private static bool IsRefused(JToken result)
                 sreq["unit"] = id;
                 return Sonobuoy.Drop(sreq);
             }
+            if (op == "engage") return Extensions.EngageCommand(u, req);
+            if (op == "identify") return Extensions.IdentifyCommand(u, req);
+            if (op == "masts") return Extensions.SubmarineMasts(u, req);
+            if (op == "cut_wires") return Extensions.SubmarineCutWires(u, req);
+            if (op == "cavitation") return Extensions.SubmarineCavitation(u, req);
+            if (op == "towed") return Extensions.TowedSonarCommand(u, req);
+            if (op == "dip_sonar") return Extensions.DipSonarCommand(u, req);
+            if (op == "ecm") return Extensions.EcmCommand(u, req);
             if (op == "weapon_status")
                 return WeaponStatusCommand(id, req);
             if (op == "attack_waypoint" || op == "countermeasures" || op == "radars"
@@ -2652,6 +2830,13 @@ private static bool IsRefused(JToken result)
             {
                 RequireField(req, "speed", "knots");
                 float knots = ReqFloat(req, "knots", 0f);
+                bool isAir = SafeFlag(u, "air");
+                if (!isAir && knots > 80f)
+                    throw new ApiException(400, "out_of_range",
+                        "'knots' for non-aircraft must be between -10 and 80, got " + knots, false);
+                if (isAir && knots < 0f)
+                    throw new ApiException(400, "out_of_range",
+                        "'knots' for aircraft must be >= 0, got " + knots, false);
                 ConstantSpeed speedOrder = new ConstantSpeed(knots, u);
                 u.SetSpeedCommand(ref speedOrder);
                 o["action"] = "speed";
@@ -3160,39 +3345,81 @@ private static bool IsRefused(JToken result)
                     catch (Exception) { }
                 }
             }
-            else if (op == "identify")
-            {
-                int targetId = ReqInt(req, "target", -1);
-                // REVIEW (round 3, important 10): ordering a hull to identify a contact the
-                // player cannot see answered differently for an id that exists and one that does
-                // not - an existence oracle wearing an order's clothes. Same gate as /units.
-                ObjectBase target = FindKnownUnit(targetId);
-                u.setOrder(Order.Type.Identify, target, true);
-                o["action"] = "identify";
-                o["target"] = targetId;
-            }
             else if (op == "altitude")
             {
-                // NEW (2026-11-05): an absolute altitude channel. Waypoint height_state is a
-                // band preset, and measured live on two F-4J it moved the altitude by exactly
-                // nothing (Low, Medium and VeryHigh all left them at ~730-975). ObjectBase
-                // carries the pair the game itself writes when an order changes altitude:
-                // _desiredAltitudeToSet (Single, meters) and _setDesiredAltitude (Boolean).
-                int feetReq = req["feet"] != null ? ReqInt(req, "feet", 0) : -1;
-                int metersReq = req["meters"] != null ? ReqInt(req, "meters", 0) : -1;
-                if (feetReq < 0 && metersReq < 0)
+                // ObjectBase.DesiredAltitude and _desiredAltitudeToSet use Sea Power's internal
+                // Unity height units (Utils.heightInFeetToUnity / heightInMeterToUnity), NOT raw
+                // meters. Writing raw meters caused aircraft to climb toward service ceiling.
+                bool hasFeet = req != null && req["feet"] != null && req["feet"].Type != JTokenType.Null;
+                bool hasMeters = req != null && req["meters"] != null && req["meters"].Type != JTokenType.Null;
+                if (!hasFeet && !hasMeters)
                     throw new ApiException(400, "bad_request",
                         "give 'feet' or 'meters' (absolute altitude, above sea level)", false);
-                double metersWanted = feetReq >= 0 ? feetReq / 3.280839895013123 : metersReq;
-                bool wroteValue = SetMember(u, "_desiredAltitudeToSet", (float)metersWanted);
-                bool wroteFlag = SetMember(u, "_setDesiredAltitude", true);
+                bool formation = ReqBool(req, "formation", false);
+                bool validateOnly = ReqBool(req, "validate_only", false);
+
+                float feetWanted = hasFeet
+                    ? ReqFloatIn(req, "feet", 0f, 0f, 100000f)
+                    : (float)(ReqFloatIn(req, "meters", 0f, 0f, 30480f) * 3.280839895013123);
+                float metersWanted = hasMeters
+                    ? ReqFloatIn(req, "meters", 0f, 0f, 30480f)
+                    : (float)(feetWanted / 3.280839895013123);
+                float unityHeight = hasFeet
+                    ? SeaPower.Utils.heightInFeetToUnity(feetWanted)
+                    : SeaPower.Utils.heightInMeterToUnity(metersWanted);
+
                 o["action"] = "altitude";
-                o["metersRequested"] = Math.Round(metersWanted, 1);
-                o["feetRequested"] = Math.Round(metersWanted * 3.280839895013123, 0);
-                o["desiredAltitudeWritten"] = wroteValue;
-                o["applyFlagWritten"] = wroteFlag;
-                o["altitudeNowFt"] = SafeNum(Rx(u, "HeightInFeet"));
-                o["note"] = "the game applies a desired altitude on its own tick; read heightInFeet back after a second or two";
+                o["feetRequested"] = Math.Round((double)feetWanted, 0);
+                o["metersRequested"] = Math.Round((double)metersWanted, 1);
+                o["unityHeightRequested"] = Math.Round((double)unityHeight, 3);
+                o["formation"] = formation;
+                o["validateOnly"] = validateOnly;
+                o["altitudeNowFt"] = Math.Round((double)u.getHeightInFeet(), 1);
+
+                if (validateOnly)
+                {
+                    o["validated"] = true;
+                    o["executed"] = false;
+                }
+                else
+                {
+                    List<ObjectBase> recipients = new List<ObjectBase>();
+                    recipients.Add(u);
+                    if (formation && u.FollowingFormation && u.Formation != null && u.Formation.Stations != null)
+                    {
+                        for (int i = 0; i < u.Formation.Stations.Count; i++)
+                        {
+                            Station st = u.Formation.Stations[i];
+                            if (st == null || st.UnitObject == null) continue;
+                            ObjectBase mate = st.UnitObject;
+                            if (mate == u || SafeFlag(mate, "destroyed")) continue;
+                            if (!mate.FollowingFormation) continue;
+                            recipients.Add(mate);
+                        }
+                    }
+
+                    bool wroteValue = false;
+                    bool wroteFlag = false;
+                    for (int i = 0; i < recipients.Count; i++)
+                    {
+                        ObjectBase r = recipients[i];
+                        try
+                        {
+                            if (r.DesiredAltitude != null) r.DesiredAltitude.Value = unityHeight;
+                        }
+                        catch (Exception) { }
+                        bool wv = SetMember(r, "_desiredAltitudeToSet", unityHeight);
+                        bool wf = SetMember(r, "_setDesiredAltitude", true);
+                        try { r.UpdateAlignmentAltitudes(); } catch (Exception) { }
+                        if (i == 0) { wroteValue = wv; wroteFlag = wf; }
+                    }
+                    o["executed"] = true;
+                    o["unitsUpdated"] = recipients.Count;
+                    o["desiredAltitudeWritten"] = wroteValue;
+                    o["applyFlagWritten"] = wroteFlag;
+                    if (u.DesiredAltitude != null)
+                        o["desiredAltitudeFeetAfter"] = Math.Round((double)SeaPower.Utils.unityHeightToFeet(u.DesiredAltitude.Value), 0);
+                }
             }
             else if (op == "rtb")
             {
@@ -4255,6 +4482,12 @@ private static bool IsRefused(JToken result)
 
             if (isAircraft || isHelicopter)
             {
+                if (u.DesiredAltitude != null)
+                {
+                    float desUnity = u.DesiredAltitude.Value;
+                    o["desiredAltitudeFeet"] = Math.Round((double)SeaPower.Utils.unityHeightToFeet(desUnity), 0);
+                    o["desiredAltitudeMeters"] = Math.Round((double)SeaPower.Utils.unityHeightToMeter(desUnity), 1);
+                }
                 object ap = Member(u, "Ap");
                 if (ap == null) ap = Member(u, "AP");
                 if (ap == null) ap = Member(u, "_ap");
@@ -4268,10 +4501,12 @@ private static bool IsRefused(JToken result)
                         JObject pr = new JObject();
                         pr["preset"] = i;
                         pr["raw"] = SafeNum(alts[i]);
+                        pr["feet"] = Math.Round((double)SeaPower.Utils.unityHeightToFeet(alts[i]), 0);
+                        pr["meters"] = Math.Round((double)SeaPower.Utils.unityHeightToMeter(alts[i]), 1);
                         presets.Add(pr);
                     }
                     o["presetAltitudesRaw"] = presets;
-                    o["presetAltitudeUnitNote"] = "raw _presetAltitudes entries exactly as stored; the game applies its own scale factor when it reports feet, and that conversion is NOT established here so nothing is converted";
+                    o["presetAltitudeUnitNote"] = "raw _presetAltitudes in Unity height units alongside feet/meters converted via SeaPower.Utils.unityHeightToFeet/Meter";
                 }
                 else
                 {
@@ -4282,6 +4517,22 @@ private static bool IsRefused(JToken result)
             o["waypointHeightStates"] = JoinNames(HeightStateNames());
             o["heightStateNote"] = "pass height_state on move/course; omitted keeps the old behaviour (NoChange)";
             return o;
+        }
+
+        private static JToken TowedRead(int id)
+        {
+            ObjectBase u = FindUnit(id);
+            if (u == null)
+                throw new ApiException(404, "unit_not_found", "unit not found: " + id, false);
+            return Extensions.TowedSonarRead(u);
+        }
+
+        private static JToken EcmRead(int id)
+        {
+            ObjectBase u = FindUnit(id);
+            if (u == null)
+                throw new ApiException(404, "unit_not_found", "unit not found: " + id, false);
+            return Extensions.EcmRead(u);
         }
 
         // ---- T19.4: submarine systems, read-only ----------------------------
@@ -4365,6 +4616,8 @@ private static bool IsRefused(JToken result)
             // --- acoustics
             s["noise"] = SafeNum(Invoke0(sub, "getNoise"));
             s["cavitationOnsetKts"] = SafeNum(Invoke0(sub, "CavitationOnsetKts"));
+            s["cavitationForbidden"] = sub.CavitationForbidden != null ? (JToken)new JValue(sub.CavitationForbidden.Value) : JValue.CreateNull();
+            s["isCavitating"] = Truthy(Member(sub, "_isCavitating"));
 
             // --- hull parameters, reported raw on purpose
             object sp = Member(sub, "SP");
@@ -4373,8 +4626,12 @@ private static bool IsRefused(JToken result)
             s["periscopeDepthRaw"] = SafeNum(Member(sp, "_periscopeDepth"));
             s["hullParamUnitNote"] = "crushDepth/periscopeDepth are shown exactly as stored. A metre conversion was attempted and did not close, so nothing is converted and no range guard is derived from them";
 
-            // --- wire-guided torpedo: reported only, never commanded
+            // --- wire-guided torpedo telemetry
             s["autoWireControlEnabled"] = Truthy(Member(sub, "AutoWireControlEnabled"));
+            s["wiresInUse"] = Extensions.SafeWiresInUse(sub);
+            s["hasFreeWire"] = Extensions.SafeHasFreeWire(sub);
+            double? wireLimitKts = Extensions.SafeWireSpeedLimitKnots(sub);
+            s["wireSpeedLimitKnots"] = wireLimitKts.HasValue ? (JToken)new JValue(Math.Round(wireLimitKts.Value, 1)) : JValue.CreateNull();
             object wire = Member(sub, "_torpedoWireController");
             s["torpedoWireControllerType"] = wire != null ? wire.GetType().Name : null;
 
@@ -4385,10 +4642,12 @@ private static bool IsRefused(JToken result)
             cap["periscope"] = "POST /units/{id}/vertical {\"mode\":\"periscope\"}";
             cap["presetDepth"] = "POST /units/{id}/vertical {\"mode\":\"preset_depth\",\"preset\":0..6}";
             cap["pushWaypoints"] = "POST /units/{id}/vertical {\"mode\":\"push_waypoints\",\"index\":0..7}";
-            cap["mastWriteSupported"] = false;
-            cap["mastWriteReason"] = "T19.4 keeps masts read-only; raising/retracting them stays a player action";
-            cap["wireTorpedoSupported"] = false;
-            cap["wireTorpedoReason"] = "T19.4 forbids extending wire-guided torpedo control";
+            cap["masts"] = "POST /units/{id}/masts {\"periscope\":bool,\"radar\":bool,\"esm\":bool,\"snorkel\":bool,\"retract_all\":bool}";
+            cap["cutWires"] = "POST /units/{id}/cut_wires {}";
+            cap["cavitation"] = "POST /units/{id}/cavitation {\"forbid\":bool}";
+            cap["mastWriteSupported"] = true;
+            cap["wireTorpedoCutSupported"] = true;
+            cap["cavitationToggleSupported"] = true;
             cap["equivalentDepthOpSupported"] = false;
             cap["equivalentDepthOpReason"] = "depth/periscope/preset already exist on /vertical (T19.2); a second op would duplicate them";
             o["capabilities"] = cap;
@@ -4781,33 +5040,35 @@ private static bool IsRefused(JToken result)
             List<object> items = new List<object>();
             HashSet<int> seen = new HashSet<int>();
 
-            foreach (ObjectBase o in AllObjects())
+            // Prefer Globals._playerTaskforce.PlottingTable as the authoritative player HUD
+            // tactical plot so track IDs match on-screen track numbers 1:1 and never collide
+            // with per-unit local plotting-table IDs.
+            PlottingTable playerTable = null;
+            try
             {
-                if (o == null) continue;
-                if (!o.isUnit()) continue;
-                if (!allTables && !SafeFlag(o, "mine")) continue;
+                Taskforce pf = Globals._playerTaskforce;
+                if (pf != null) playerTable = pf.PlottingTable;
+            }
+            catch (Exception) { playerTable = null; }
 
-                PlottingTable pt = null;
-                try { pt = o.PlottingTable; } catch (Exception) { }
-                if (pt == null) continue;
+            if (playerTable != null)
+            {
+                CollectPlottingTableTracks(items, seen, playerTable, null);
+            }
 
-                // Vehicles holds the contacts this table can see; LocalVehicles also carries
-                // the own-side rows, so both are merged here.
-                System.Collections.IEnumerable vs = null;
-                try { vs = pt.Vehicles; } catch (Exception) { }
-                System.Collections.IDictionary local = null;
-                try { local = Member(pt, "LocalVehicles") as System.Collections.IDictionary; } catch (Exception) { }
-                if (vs == null && local == null) continue;
-
-                if (vs != null)
+            if (allTables || playerTable == null)
+            {
+                foreach (ObjectBase o in AllObjects())
                 {
-                    foreach (object raw in vs)
-                        AddTrack(items, seen, raw as Vehicle, o);
-                }
-                if (local != null)
-                {
-                    foreach (System.Collections.DictionaryEntry e in local)
-                        AddTrack(items, seen, e.Value as Vehicle, o);
+                    if (o == null) continue;
+                    if (!o.isUnit()) continue;
+                    if (!allTables && !SafeFlag(o, "mine")) continue;
+
+                    PlottingTable pt = null;
+                    try { pt = o.PlottingTable; } catch (Exception) { }
+                    if (pt == null || pt == playerTable) continue;
+
+                    CollectPlottingTableTracks(items, seen, pt, o);
                 }
             }
 
@@ -4909,6 +5170,27 @@ private static bool IsRefused(JToken result)
             catch (Exception) { return null; }
         }
 
+        private static void CollectPlottingTableTracks(List<object> items, HashSet<int> seen, PlottingTable pt, ObjectBase from)
+        {
+            if (pt == null) return;
+            System.Collections.IEnumerable vs = null;
+            try { vs = pt.Vehicles; } catch (Exception) { }
+            System.Collections.IDictionary local = null;
+            try { local = Member(pt, "LocalVehicles") as System.Collections.IDictionary; } catch (Exception) { }
+            if (vs == null && local == null) return;
+
+            if (vs != null)
+            {
+                foreach (object raw in vs)
+                    AddTrack(items, seen, raw as Vehicle, from);
+            }
+            if (local != null)
+            {
+                foreach (System.Collections.DictionaryEntry e in local)
+                    AddTrack(items, seen, e.Value as Vehicle, from);
+            }
+        }
+
         private static void AddTrack(List<object> items, HashSet<int> seen, Vehicle v, ObjectBase from)
         {
             if (v == null) return;
@@ -4940,7 +5222,18 @@ private static bool IsRefused(JToken result)
             t["live"] = Truthy(Member(v, "HasLiveTrack"));
             t["visual"] = Truthy(Member(v, "IsObservedByVisual"));
             t["classified"] = Truthy(Member(v, "IsClassified"));
-            t["tableFrom"] = from.UniqueID;
+            // Keep tableFrom type-compatible (integer unit id or null when sourced from the
+            // player taskforce plotting table) and report the source explicitly in tableSource.
+            if (from != null)
+            {
+                t["tableFrom"] = from.UniqueID;
+                t["tableSource"] = "unit";
+            }
+            else
+            {
+                t["tableFrom"] = JValue.CreateNull();
+                t["tableSource"] = "player_taskforce";
+            }
 
             ObjectBase det = Member(v, "Object") as ObjectBase;
             if (det != null) t["objectId"] = det.UniqueID;

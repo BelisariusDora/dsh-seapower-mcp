@@ -81,7 +81,14 @@ def guard(ticket,name,args,bridge):
     declared=resources(ticket['command'])
     if not read_only and 'world' not in declared:
         unit=args.get('unit_id',args.get('unit'))
-        if type(unit) is int:
+        multi_unit_fanout=(
+            args.get('formation') is True
+            or args.get('formation_attack') is True
+            or name in {'sp_camera','sp_formation_edit'}
+        )
+        if multi_unit_fanout:
+            required='world'
+        elif type(unit) is int:
             required='unit:'+str(unit)
         elif name in {'sp_plot_route','sp_plot_clear'}:
             required='world'  # implicit selected-unit navigation needs an exclusive scope
