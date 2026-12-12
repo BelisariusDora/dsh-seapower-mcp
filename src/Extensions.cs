@@ -55,8 +55,13 @@ namespace SeaPowerAgentBridge
                 if (!Singleton<LoadScreen>.InstanceExists(false)) return false;
                 LoadScreen ls = Singleton<LoadScreen>.Instance;
                 if (ls == null) return false;
+                // ExecuteLoadScreen toggles cameraObject.enabled (true on entry, false on exit)
+                // while keeping loadScreenView.gameObject active in the DontDestroyOnLoad root.
+                UnityEngine.Camera cam = ReadField(ls, "cameraObject") as UnityEngine.Camera;
+                if (cam != null && cam.enabled)
+                    return true;
                 NoesisView view = ReadField(ls, "loadScreenView") as NoesisView;
-                if (view != null && view.gameObject != null && view.gameObject.activeInHierarchy)
+                if (view != null && view.EnableMouse)
                     return true;
             }
             catch (Exception) { }
