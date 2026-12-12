@@ -584,8 +584,89 @@ def t_ecm_state(args):
     return call("GET", "/units/%d/ecm" % int(args["unit_id"]), None)
 
 
+def t_engage(args):
+    has_track = args.get("track_id") is not None
+    has_target = args.get("target_id") is not None
+    if not has_track and not has_target:
+        return {"ok": False, "error": {
+            "code": "missing_field",
+            "message": "sp_engage requires either track_id or target_id",
+            "retryable": False}}
+    if has_track and has_target:
+        return {"ok": False, "error": {
+            "code": "bad_value",
+            "message": "sp_engage accepts either track_id or target_id, not both",
+            "retryable": False}}
+    body = {}
+    if has_track:
+        val = args["track_id"]
+        if isinstance(val, bool):
+            return {"ok": False, "error": {
+                "code": "bad_type", "message": "track_id must be an integer", "retryable": False}}
+        body["track_id"] = int(val)
+    if has_target:
+        val = args["target_id"]
+        if isinstance(val, bool):
+            return {"ok": False, "error": {
+                "code": "bad_type", "message": "target_id must be an integer", "retryable": False}}
+        body["target"] = int(val)
+    for key in ("formation", "simple", "append", "allow_neutral", "allow_unknown", "force", "validate_only"):
+        if args.get(key) is not None:
+            body[key] = _strict_bool(args, key)
+    if args.get("ammo"):
+        body["ammo"] = args["ammo"]
+    if args.get("ammo_type"):
+        body["ammo_type"] = args["ammo_type"]
+    if args.get("salvo") is not None:
+        if isinstance(args["salvo"], bool):
+            return {"ok": False, "error": {
+                "code": "bad_type", "message": "salvo must be an integer", "retryable": False}}
+        body["salvo"] = int(args["salvo"])
+    return _unit_op("engage", args, body)
+
+
 def t_identify(args):
-    return _unit_op("identify", args, {"target": int(args["target_id"])})
+    has_track = args.get("track_id") is not None
+    has_target = args.get("target_id") is not None
+    if not has_track and not has_target:
+        return {"ok": False, "error": {
+            "code": "missing_field",
+            "message": "sp_identify requires either track_id or target_id",
+            "retryable": False}}
+    if has_track and has_target:
+        return {"ok": False, "error": {
+            "code": "bad_value",
+            "message": "sp_identify accepts either track_id or target_id, not both",
+            "retryable": False}}
+    body = {}
+    if has_track:
+        val = args["track_id"]
+        if isinstance(val, bool):
+            return {"ok": False, "error": {
+                "code": "bad_type", "message": "track_id must be an integer", "retryable": False}}
+        body["track_id"] = int(val)
+    if has_target:
+        val = args["target_id"]
+        if isinstance(val, bool):
+            return {"ok": False, "error": {
+                "code": "bad_type", "message": "target_id must be an integer", "retryable": False}}
+        body["target"] = int(val)
+    for key in ("formation", "validate_only"):
+        if args.get(key) is not None:
+            body[key] = _strict_bool(args, key)
+    return _unit_op("identify", args, body)
+
+
+def t_altitude(args):
+    body = {}
+    if args.get("feet") is not None:
+        body["feet"] = float(args["feet"])
+    if args.get("meters") is not None:
+        body["meters"] = float(args["meters"])
+    for key in ("formation", "validate_only"):
+        if args.get(key) is not None:
+            body[key] = _strict_bool(args, key)
+    return _unit_op("altitude", args, body)
 
 
 def t_rtb(args):
@@ -1130,10 +1211,15 @@ def t_plot_erase(args):
 
 def t_group(args):
     body = {}
+    if args.get("formation") is True or args.get("formation_attack") is True:
+        return {"ok": False, "error": {
+            "code": "bad_value",
+            "message": "sp_group cannot combine with formation=true; list individual unit ids or command the formation leader directly",
+            "retryable": False}}
     # Forwarded FIRST, before the scope is resolved. These are safety switches: dropping any
     # of them silently downgrades a dry run into a live order (rework review 2.1). The bridge
     # owns their semantics; the MCP layer must never quietly refuse to pass one on.
-    for key in ("validate_only", "allow_neutral", "auto_ammo", "force"):
+    for key in ("validate_only", "allow_neutral", "allow_unknown", "auto_ammo", "force"):
         if args.get(key) is not None:
             body[key] = args[key]
     assign = args.get("assign")
@@ -1162,11 +1248,97 @@ def t_group(args):
         # No implicit side=mine: a caller that forgot the scope must be told, not obeyed.
         return {"ok": False, "error": {"code": "missing_scope",
                 "message": "group command needs one of ids / tf / side", "retryable": False}}
-    for key in ("knots", "degrees", "nm", "lat", "lon", "target", "ammo", "shots", "on",
-                "assign", "telegraph"):
+    for key in ("knots", "degrees", "nm", "lat", "lon", "target", "track_id", "ammo", "shots", "on",
+                "assign", "telegraph", "simple", "append", "ammo_type", "salvo"):
         if args.get(key) is not None and key not in body:
             body[key] = args[key]
     return call("POST", "/group/%s" % args["op"], body)
+
+
+def t_environment(args):
+    return _read("/environment", {"lat": args.get("lat"), "lon": args.get("lon")})
+
+
+def t_sub_masts(args):
+    return _write("/units/%d/masts" % int(args["unit_id"]), {
+        "periscope": args.get("periscope"),
+        "radar": args.get("radar"),
+        "esm": args.get("esm"),
+        "snorkel": args.get("snorkel"),
+        "retract_all": args.get("retract_all"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_cut_wires(args):
+    return _write("/units/%d/cut_wires" % int(args["unit_id"]), {
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_cavitation(args):
+    return _write("/units/%d/cavitation" % int(args["unit_id"]), {
+        "forbid": args.get("forbid"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_towed_sonar(args):
+    return _write("/units/%d/towed" % int(args["unit_id"]), {
+        "action": args.get("action"),
+        "active": args.get("active"),
+        "below_layer": args.get("below_layer"),
+        "formation": args.get("formation"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_dip_sonar(args):
+    return _write("/units/%d/dip_sonar" % int(args["unit_id"]), {
+        "lat": args.get("lat"),
+        "lon": args.get("lon"),
+        "clear_existing": args.get("clear_existing"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_ecm(args):
+    return _write("/units/%d/ecm" % int(args["unit_id"]), {
+        "action": args.get("action"),
+        "target": args.get("target"),
+        "lat": args.get("lat"),
+        "lon": args.get("lon"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_formations(args):
+    return call("GET", "/formations")
+
+
+def t_formation_edit(args):
+    return _write("/formations/edit", {
+        "action": args.get("action"),
+        "unit_id": args.get("unit_id"),
+        "formation_index": args.get("formation_index"),
+        "lat": args.get("lat"),
+        "lon": args.get("lon"),
+        "offset_east_nm": args.get("offset_east_nm"),
+        "offset_north_nm": args.get("offset_north_nm"),
+        "offset_x_m": args.get("offset_x_m"),
+        "offset_z_m": args.get("offset_z_m"),
+        "spacing": args.get("spacing"),
+        "set_height": args.get("set_height"),
+        "validate_only": args.get("validate_only"),
+    })
+
+
+def t_camera(args):
+    write_keys = ("unit_id", "mode", "distance", "optical", "cinematic", "smooth", "keep_rotation", "validate_only")
+    body = dict((k, args[k]) for k in write_keys if args.get(k) is not None)
+    if not body:
+        return call("GET", "/camera")
+    return call("POST", "/camera", body)
 
 
 U = {"unit_id": {"type": "integer", "description": "ObjectBase.UniqueID from sp_units."}}
@@ -1666,14 +1838,72 @@ TOOLS = [
         "handler": t_validate_attack,
     },
     {
-        "name": "sp_identify",
-        "description": "Order a unit to close in and identify a contact.",
+        "name": "sp_engage",
+        "description": (
+            "UI-style Engage order by player track_id (works even on unidentified Unknown contacts) or target_id. "
+            "For aircraft, resolves an appropriate weapon (or uses explicit ammo/ammo_type), auto-detaches solo wingmen unless formation=true, "
+            "and queues native MoveToEngage / LowLevelIngress / pursuit. For ships/subs/helos/land, invokes native InsertEngageTask or AutoAttackByClick. "
+            "Unknown contacts require allow_unknown=true or force=true; friendly fire is always refused. Passing formation=true requires world ticket scope."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": dict(U, target_id={"type": "integer", "description": "UniqueID of the contact."}),
-            "required": ["unit_id", "target_id"],
+            "properties": dict(
+                U,
+                track_id={"type": "integer", "description": "Player plotting-table track ID from sp_tracks (mutually exclusive with target_id)."},
+                target_id={"type": "integer", "description": "Known target ObjectBase.UniqueID (mutually exclusive with track_id)."},
+                ammo={"type": "string", "description": "Optional exact ammunition name from sp_ammo."},
+                ammo_type={"type": "string", "description": "Optional Ammunition.Type filter (e.g. AAM, Bomb, Gun, Missile, Torpedo, Auto)."},
+                salvo={"type": "integer", "description": "Salvo size (default 1, -1 = all)."},
+                formation={"type": "boolean", "description": "Engage as formation (requires world resource scope in tickets; default false)."},
+                simple={"type": "boolean", "description": "Single-unit simple attack (cannot combine with formation=true)."},
+                append={"type": "boolean", "description": "Append engage task without clearing existing orders/tasks (default false)."},
+                allow_neutral={"type": "boolean", "description": "Allow engaging an observed Neutral contact."},
+                allow_unknown={"type": "boolean", "description": "Allow engaging an unidentified Unknown contact."},
+                force={"type": "boolean", "description": "Override detection/unknown/neutral gates (never overrides friendly fire)."},
+                validate_only={"type": "boolean", "description": "Dry-run validation without queuing orders."},
+            ),
+            "required": ["unit_id"],
+        },
+        "handler": t_engage,
+    },
+    {
+        "name": "sp_identify",
+        "description": (
+            "Order a unit (or formation with formation=true, requiring world ticket scope) to close in and visually identify (VID) a contact "
+            "by player track_id (works on unidentified contacts) or target_id."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": dict(
+                U,
+                track_id={"type": "integer", "description": "Player plotting-table track ID from sp_tracks (mutually exclusive with target_id)."},
+                target_id={"type": "integer", "description": "UniqueID of the contact (mutually exclusive with track_id)."},
+                formation={"type": "boolean", "description": "Order formation followers to identify together (requires world resource scope in tickets)."},
+                validate_only={"type": "boolean", "description": "Dry-run validation without issuing VID order."},
+            ),
+            "required": ["unit_id"],
         },
         "handler": t_identify,
+    },
+    {
+        "name": "sp_altitude",
+        "description": (
+            "Set absolute altitude in feet or meters above sea level for an airborne aircraft/helicopter "
+            "(converted internally via SeaPower.Utils.heightInFeetToUnity / heightInMeterToUnity). "
+            "Passing formation=true applies to formation followers and requires world ticket scope."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": dict(
+                U,
+                feet={"type": "number", "description": "Target altitude in feet above sea level (0..100000; mutually exclusive with meters)."},
+                meters={"type": "number", "description": "Target altitude in meters above sea level (0..30480; mutually exclusive with feet)."},
+                formation={"type": "boolean", "description": "Apply to formation followers (requires world resource scope in tickets)."},
+                validate_only={"type": "boolean", "description": "Dry-run validation without changing altitude."},
+            ),
+            "required": ["unit_id"],
+        },
+        "handler": t_altitude,
     },
     {
         "name": "sp_rtb",
@@ -2775,6 +3005,187 @@ TOOLS = [
             "required": [],
         },
         "handler": t_comms_window,
+    },
+    {
+        "name": "sp_environment",
+        "description": (
+            "Read weather, time of day, sea state, ocean noise, and acoustic thermal layer depth without mutating RNG or tile caches. "
+            "Optionally pass lat and lon to sample local ocean noise, layer height, surface duct, and ice."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lat": {"type": "number", "description": "Optional latitude (-90..90) for local acoustic/layer sample."},
+                "lon": {"type": "number", "description": "Optional longitude (-180..180) for local acoustic/layer sample."},
+            },
+            "required": [],
+        },
+        "handler": t_environment,
+    },
+    {
+        "name": "sp_sub_masts",
+        "description": (
+            "Raise or lower submarine masts (periscope, radar, ESM, snorkel) or retract all masts. "
+            "Submarine-only; returns before/after mast states."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **U,
+                "periscope": {"type": "boolean", "description": "Raise (true) or retract (false) the periscope mast."},
+                "radar": {"type": "boolean", "description": "Raise (true) or retract (false) the radar mast."},
+                "esm": {"type": "boolean", "description": "Raise (true) or retract (false) the ESM mast."},
+                "snorkel": {"type": "boolean", "description": "Raise (true) or retract (false) the snorkel mast."},
+                "retract_all": {"type": "boolean", "description": "Retract all raised masts."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without changing masts."},
+            },
+            "required": ["unit_id"],
+        },
+        "handler": t_sub_masts,
+    },
+    {
+        "name": "sp_cut_wires",
+        "description": (
+            "Cut all active torpedo guidance wires on a submarine (Submarine.CutAllTorpedoWires), "
+            "immediately clearing the 10-knot Guiding Weapon speed limit during emergency torpedo evasion."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **U,
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without cutting wires."},
+            },
+            "required": ["unit_id"],
+        },
+        "handler": t_cut_wires,
+    },
+    {
+        "name": "sp_cavitation",
+        "description": (
+            "Toggle a submarine's Avoid Cavitation setting (Submarine.CavitationForbidden). "
+            "Set forbid=true to stay quiet below cavitation onset; set forbid=false to allow cavitating speed."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **U,
+                "forbid": {"type": "boolean", "description": "True to forbid cavitation (quiet cap), false to allow cavitating speed."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without changing cavitation policy."},
+            },
+            "required": ["unit_id", "forbid"],
+        },
+        "handler": t_cavitation,
+    },
+    {
+        "name": "sp_towed_sonar",
+        "description": (
+            "Deploy or retract a unit's towed-array sonar, toggle active/passive mode, or set search depth above/below the thermal layer. "
+            "Passing formation=true propagates deploy/retract and active/below_layer across formation followers and requires world ticket scope."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **U,
+                "action": {"type": "string", "enum": ["deploy", "retract"], "description": "Deploy or retract towed sonar."},
+                "active": {"type": "boolean", "description": "Set towed sonar active (true) or passive (false)."},
+                "below_layer": {"type": "boolean", "description": "Search below thermal layer (true) or above (false)."},
+                "formation": {"type": "boolean", "description": "Propagate to formation members (requires world resource scope in tickets; default false)."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without changing sonar state."},
+            },
+            "required": ["unit_id"],
+        },
+        "handler": t_towed_sonar,
+    },
+    {
+        "name": "sp_dip_sonar",
+        "description": (
+            "Order an airborne ASW helicopter to fly to lat/lon and deploy its dipping sonar at that waypoint."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **U,
+                "lat": {"type": "number", "description": "Target dipping latitude (-90..90)."},
+                "lon": {"type": "number", "description": "Target dipping longitude (-180..180)."},
+                "clear_existing": {"type": "boolean", "description": "Remove existing waypoints before adding the dip waypoint."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without issuing the waypoint."},
+            },
+            "required": ["unit_id", "lat", "lon"],
+        },
+        "handler": t_dip_sonar,
+    },
+    {
+        "name": "sp_ecm",
+        "description": (
+            "Start offensive ECM jamming toward a known target id or geographic coordinate (idempotent when already jamming the same target), or cease offensive jamming."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **U,
+                "action": {"type": "string", "enum": ["jam", "cease"], "description": "Start jamming or cease offensive jamming."},
+                "target": {"type": "integer", "description": "Optional known contact/unit ObjectBase.UniqueID to jam."},
+                "lat": {"type": "number", "description": "Optional target latitude (-90..90) if not specifying target."},
+                "lon": {"type": "number", "description": "Optional target longitude (-180..180) if not specifying target."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without starting/stopping jamming."},
+            },
+            "required": ["unit_id", "action"],
+        },
+        "handler": t_ecm,
+    },
+    {
+        "name": "sp_formations",
+        "description": "Read all player formations, their flagship/leader, spacing, and each station's unit, role, relative offset, and coordinates.",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "handler": t_formations,
+    },
+    {
+        "name": "sp_formation_edit",
+        "description": (
+            "Modify a player formation: move a unit's station (by lat/lon, offset_east_nm/offset_north_nm from leader, or offset_x_m/offset_z_m), "
+            "swap_leader, break out of formation, rejoin station, or set_spacing. Requires world resource scope in tickets."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["move_station", "swap_leader", "break", "rejoin", "set_spacing"]},
+                "unit_id": {"type": "integer", "description": "Own unit ObjectBase.UniqueID in the formation."},
+                "formation_index": {"type": "integer", "description": "Optional formation index from sp_formations (for set_spacing)."},
+                "lat": {"type": "number", "description": "Target station latitude (for move_station)."},
+                "lon": {"type": "number", "description": "Target station longitude (for move_station)."},
+                "offset_east_nm": {"type": "number", "description": "Station east(+)/west(-) offset in nautical miles relative to leader."},
+                "offset_north_nm": {"type": "number", "description": "Station north(+)/south(-) offset in nautical miles relative to leader."},
+                "offset_x_m": {"type": "number", "description": "Relative X offset in meters from current station."},
+                "offset_z_m": {"type": "number", "description": "Relative Z offset in meters from current station."},
+                "spacing": {"type": "number", "description": "Formation spacing (for set_spacing)."},
+                "set_height": {"type": "boolean", "description": "Also update station altitude (default false)."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without modifying the formation."},
+            },
+            "required": ["action"],
+        },
+        "handler": t_formation_edit,
+    },
+    {
+        "name": "sp_camera",
+        "description": (
+            "Read or control the 3D world camera. Omit all arguments to read current camera mode/target/distance (GET /camera); "
+            "provide unit_id, mode, distance, optical, or cinematic to move/switch the 3D camera (POST /camera, requires world resource scope in tickets)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "unit_id": {"type": "integer", "description": "Known unit ObjectBase.UniqueID to attach/follow in 3D view."},
+                "mode": {"type": "string", "enum": ["follow", "flyby", "free", "follow_behind"], "description": "3D camera mode."},
+                "distance": {"type": "number", "description": "Pivot distance in meters (1..50000)."},
+                "optical": {"type": "string", "enum": ["none", "binoculars", "periscope"], "description": "Optical view overlay mode."},
+                "cinematic": {"type": "boolean", "description": "Enable or disable cinematic camera."},
+                "smooth": {"type": "boolean", "description": "Smooth camera transition when attaching to unit_id."},
+                "keep_rotation": {"type": "boolean", "description": "Keep current camera rotation when switching unit_id."},
+                "validate_only": {"type": "boolean", "description": "Dry-run validation without moving camera."},
+            },
+            "required": [],
+        },
+        "handler": t_camera,
     },
 ]
 

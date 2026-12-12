@@ -29,14 +29,17 @@ class ReadOnlyTelemetryTests(unittest.TestCase):
             self.assertTrue(api_catalog.is_read_only(name, {"unit_id": 1}))
             self.assertTrue(api_catalog.business(name))
 
-    def test_no_write_towed_or_ecm_tools_in_pr1(self):
-        self.assertNotIn("sp_towed_sonar", mcp_server.TOOLS_BY_NAME)
-        self.assertNotIn("sp_ecm", mcp_server.TOOLS_BY_NAME)
+    def test_towed_and_ecm_write_tools_registered_in_pr2(self):
+        self.assertIn("sp_towed_sonar", mcp_server.TOOLS_BY_NAME)
+        self.assertIn("sp_ecm", mcp_server.TOOLS_BY_NAME)
+        self.assertFalse(api_catalog.is_read_only("sp_towed_sonar", {"unit_id": 1, "action": "deploy"}))
+        self.assertFalse(api_catalog.is_read_only("sp_ecm", {"unit_id": 1, "action": "cease"}))
 
-    def test_api_cs_enforces_get_only_and_table_from_compat(self):
+    def test_api_cs_towed_ecm_routes_and_table_from_compat(self):
         api_src = (ROOT / "src" / "Api.cs").read_text(encoding="utf-8")
-        # towed and ecm live inside the GET-only unit read block (POST -> 405).
-        self.assertIn('|| op == "towed" || op == "ecm"', api_src)
+        # towed and ecm support GET (read) and POST (command).
+        self.assertIn('if (op == "towed")', api_src)
+        self.assertIn('if (op == "ecm")', api_src)
         # tableFrom stays int or null; tableSource reports "player_taskforce" / "unit".
         self.assertIn('t["tableFrom"] = JValue.CreateNull();', api_src)
         self.assertIn('t["tableSource"] = "player_taskforce";', api_src)
