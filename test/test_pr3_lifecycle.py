@@ -200,6 +200,17 @@ class McpLifecycleDispatchTests(unittest.TestCase):
 class CSharpLifecycleInvariantsTests(unittest.TestCase):
     """Static checks ensuring PR 3 P0/P1/P2 fixes stay intact in src/*.cs."""
 
+    def test_session_clock_and_debrief_are_separate_from_legacy_fields(self):
+        src = (ROOT / "src" / "Extensions.cs").read_text(encoding="utf-8")
+        mission = src[src.index("internal static JObject MissionState()"):src.index("internal static JObject MissionEvents(")]
+        self.assertIn('o["elapsedSeconds"] = inMission ? GameTime.missionElapsedTime : 0.0;', mission)
+        self.assertIn('o["missionSeconds"] = inMission ? GameTime.missionSessionTime : 0.0;', mission)
+        self.assertIn('o["worldGeneration"] = SessionRegistry.WorldGeneration;', mission)
+        self.assertIn('o["missionEnded"] = mm.MissionEnded;', mission)
+        self.assertIn('o["debriefOpen"] = inMission && GetActiveDebriefViewModel() != null;', mission)
+        popups = src[src.index("internal static JObject PopupsState()"):]
+        self.assertIn('o["debriefOpen"] = GetActiveDebriefViewModel() != null;', popups)
+
     def test_api_routes_mission_and_campaign_after_require_stable(self):
         src = (ROOT / "src" / "Api.cs").read_text(encoding="utf-8")
         req_pos = src.index('if (!isGet) SessionRegistry.RequireStable(method + " " + path);')

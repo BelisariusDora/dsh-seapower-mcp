@@ -564,21 +564,6 @@ namespace SeaPowerAgentBridge
             foreach (KeyValuePair<string, string> kv in desired) resolvedObj[kv.Key] = Tok(kv.Value);
             o["resolved"] = resolvedObj;
 
-            if (validateOnly)
-            {
-                o["validated"] = true;
-                o["executed"] = false;
-                return o;
-            }
-
-            Dictionary<string, string> beforePlan = new Dictionary<string, string>(
-                ReadShipPlan(vm), StringComparer.OrdinalIgnoreCase);
-
-            if (clearFirst)
-            {
-                InvokeMethod(vm, "ResetMissionDeployment", new object[0]);
-            }
-
             // Group unassignments first, then assignments by destination zone.
             List<string> toUnassign = new List<string>();
             Dictionary<string, List<string>> byZone =
@@ -602,29 +587,54 @@ namespace SeaPowerAgentBridge
                 }
             }
 
-            if (toUnassign.Count > 0)
+            bool replacement = byZone.ContainsKey(ReplacementScreen);
+            Dictionary<string, string> beforePlan = null;
+            Dictionary<string, string> staged = null;
+            HashSet<string> screenStations = null;
+            if (replacement)
             {
-                InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { toUnassign, (bool?)false, null });
+                if (selectedEv.IsComplete)
+                    return Refusal("cannot change deployment for a completed mission");
+                if (validateOnly && !HasExistingCampaignStateIni())
+                    return Refusal("campaign state INI is not initialized yet; cannot dry-run the replacement plan");
+                beforePlan = ReadShipPlan(vm, true);
+                string error = StageReplacementPlan(vm, selectedEv, beforePlan, clearFirst, desired,
+                    byZone[ReplacementScreen], out screenStations, out staged);
+                if (error != null) return Refusal(error);
             }
 
-            foreach (KeyValuePair<string, List<string>> kv in byZone)
+            if (validateOnly)
             {
-                InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { kv.Value, (bool?)true, kv.Key });
+                o["validated"] = true;
+                o["executed"] = false;
+                return o;
+            }
+
+            if (replacement)
+            {
+                InvokeMethod(vm, "SaveMissionShipPlan", new object[] { selectedEv, beforePlan, staged });
+            }
+            else
+            {
+                beforePlan = ReadShipPlan(vm, true);
+                if (clearFirst)
+                    InvokeMethod(vm, "ResetMissionDeployment", new object[0]);
+                if (toUnassign.Count > 0)
+                    InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { toUnassign, (bool?)false, null });
+                foreach (KeyValuePair<string, List<string>> kv in byZone)
+                    InvokeMethod(vm, "ChangeMissionShipPlan", new object[] { kv.Value, (bool?)true, kv.Key });
             }
 
             TryRefreshAirborne(vm);
 
             // Verify every requested ship landed where requested; roll back to beforePlan on mismatch.
-            Dictionary<string, string> after = ReadShipPlan(vm);
+            Dictionary<string, string> after = ReadShipPlan(vm, true);
             JArray mismatches = new JArray();
             foreach (KeyValuePair<string, string> kv in desired)
             {
                 string actual = null;
                 after.TryGetValue(kv.Key, out actual);
-                bool okMatch = string.IsNullOrEmpty(kv.Value)
-                    ? string.IsNullOrEmpty(actual)
-                    : string.Equals(kv.Value, actual, StringComparison.OrdinalIgnoreCase);
-                if (!okMatch)
+                if (!MatchesDestination(kv.Value, actual, screenStations))
                 {
                     JObject mm = new JObject();
                     mm["instanceId"] = kv.Key;
@@ -641,7 +651,7 @@ namespace SeaPowerAgentBridge
                 {
                     InvokeMethod(vm, "SaveMissionShipPlan", new object[] { selectedEv, after, beforePlan });
                     TryRefreshAirborne(vm);
-                    Dictionary<string, string> afterRollback = ReadShipPlan(vm);
+                    Dictionary<string, string> afterRollback = ReadShipPlan(vm, true);
                     rolledBack = PlansEqual(beforePlan, afterRollback);
                 }
                 catch (Exception)
@@ -1884,19 +1894,92 @@ namespace SeaPowerAgentBridge
             o["feedback"] = Tok(NullIfEmpty(vm.MissionDeploymentFeedback));
         }
 
-        private static Dictionary<string, string> ReadShipPlan(LinearCampaignMapViewModel vm)
+        // The checklist groups several native placement sections under one destination.
+        // A Taskforce*Vessel* name alone does not imply that a section is a screen station.
+        private const string ReplacementScreen = "__replacement_screen";
+
+        private static bool MatchesDestination(string requested, string actual, HashSet<string> screenStations)
+        {
+            if (string.IsNullOrEmpty(requested)) return string.IsNullOrEmpty(actual);
+            if (string.Equals(requested, ReplacementScreen, StringComparison.OrdinalIgnoreCase))
+                return !string.IsNullOrEmpty(actual) && screenStations != null && screenStations.Contains(actual);
+            return string.Equals(requested, actual, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // ChangeMissionShipPlan models a drag in the roster. A single ship can be detached
+        // into a new standard task force, which a ship-plan rollback cannot undo. Build the
+        // entire request in memory using the game's own slot allocator and limits instead.
+        private static string StageReplacementPlan(LinearCampaignMapViewModel vm, LinearCampaignEvent mission,
+            Dictionary<string, string> before, bool clearFirst, Dictionary<string, string> desired,
+            List<string> screenShips, out HashSet<string> screenStations, out Dictionary<string, string> staged)
+        {
+            staged = null;
+            screenStations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Type rulesType = GameAsm.GetType("SeapowerUI.ViewModels.TaskForceDeploymentZoneRules");
+            Type modeType = ModeRulesType();
+            MethodInfo open = modeType == null ? null : modeType.GetMethod("OpenCampaignIni", AnyStatic);
+            MethodInfo read = rulesType == null ? null : rulesType.GetMethod("Read", AnyStatic);
+            if (open == null || read == null) return "native deployment rules are unavailable";
+            object ini = InvokeStatic(open, new object[0]);
+            IEnumerable rules = InvokeStatic(read, new object[] { ini, mission, null }) as IEnumerable;
+            if (rules == null) return "could not read the selected mission's deployment rules";
+            foreach (object rule in rules)
+            {
+                if (!ReadBoolProp(rule, "IsScreenStation", false)) continue;
+                string section = ReadStringProp(rule, "PlacementSection");
+                if (!string.IsNullOrEmpty(section)) screenStations.Add(section);
+            }
+            if (screenStations.Count == 0) return "the selected mission has no replacement screen stations";
+
+            // ResetMissionDeployment starts from the automatic plan. Use that same baseline
+            // without resetting the live roster or clearing saved positions on a refusal.
+            Dictionary<string, string> baseline = clearFirst
+                ? InvokeMethod(vm, "CreateAutomaticMissionShipPlan", new object[] { mission, false }) as Dictionary<string, string>
+                : before;
+            if (baseline == null) return "could not create the initial deployment plan";
+            Dictionary<string, string> unchanged = new Dictionary<string, string>(baseline, StringComparer.OrdinalIgnoreCase);
+            foreach (string id in desired.Keys) unchanged.Remove(id);
+            Dictionary<string, string> working = new Dictionary<string, string>(unchanged, StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, string> kv in desired)
+            {
+                if (!string.IsNullOrEmpty(kv.Value) && !string.Equals(kv.Value, ReplacementScreen, StringComparison.OrdinalIgnoreCase))
+                    working[kv.Key] = kv.Value;
+            }
+
+            // The final argument is an out Dictionary. Pass the whole group in one drop
+            // so the native allocator reserves distinct, eligible stations for every hull.
+            object[] drop = new object[] { working, screenShips, ReplacementScreen, rules, null };
+            if (!(bool)InvokeMethod(vm, "TryBuildMissionDropPlan", drop))
+                return "the requested ships do not fit the available replacement screen stations";
+            staged = drop[4] as Dictionary<string, string>;
+            if (staged == null) return "native replacement allocator returned no plan";
+            foreach (KeyValuePair<string, string> kv in desired)
+            {
+                string actual;
+                staged.TryGetValue(kv.Key, out actual);
+                if (!MatchesDestination(kv.Value, actual, screenStations))
+                    return "native deployment plan did not place ship " + kv.Key + " in the requested zone";
+            }
+            if (!(bool)InvokeMethod(vm, "CanApplyMissionShipPlan", new object[] { unchanged, staged, rules, null, null }))
+                return "the requested deployment does not meet the selected mission's assignment limits or eligibility rules";
+            return null;
+        }
+
+        private static Dictionary<string, string> ReadShipPlan(LinearCampaignMapViewModel vm, bool required = false)
         {
             Dictionary<string, string> res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 Dictionary<string, string> raw = InvokeMethod(vm, "GetMissionShipPlan", new object[0]) as Dictionary<string, string>;
+                if (raw == null && required)
+                    throw new ApiException(500, "missing_ship_plan", "could not read the mission ship plan", false);
                 if (raw != null)
                 {
                     foreach (KeyValuePair<string, string> kv in raw)
                         res[kv.Key] = kv.Value;
                 }
             }
-            catch (Exception) { }
+            catch (Exception) { if (required) throw; }
             return res;
         }
 

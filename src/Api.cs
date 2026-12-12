@@ -5283,6 +5283,27 @@ private static bool IsRefused(JToken result)
             }
         }
 
+        // The mission's TfType can be Enemy even for a separate allied task force (UK06).
+        // CurrentRelationship uses the reporting plot's detected task force or forced state.
+        // Never fall back to the underlying object or the reporting side's own identity.
+        private static string ObservedTrackSide(Vehicle v, bool identified)
+        {
+            if (!identified) return "Unknown";
+            try
+            {
+                switch (v.CurrentRelationship())
+                {
+                    case RelationsState.Friendly:
+                        Taskforce detected = v.UnitTaskforce.Value;
+                        return detected != null && detected == Globals._playerTaskforce ? "Player" : "Friendly";
+                    case RelationsState.Hostile: return "Enemy";
+                    case RelationsState.Neutral: return "Neutral";
+                    default: return "Unknown";
+                }
+            }
+            catch (Exception) { return "Unknown"; }
+        }
+
         private static void AddTrack(List<object> items, HashSet<int> seen, Vehicle v, ObjectBase from)
         {
             if (v == null) return;
@@ -5296,19 +5317,12 @@ private static bool IsRefused(JToken result)
             t["trackId"] = id;
 
             object tf = Member(v, "ReportingSide");
-            // ReportingSide is the plotting table's owner, NOT the contact's allegiance.
-            // Vehicle.Side carries the target's own side, but it is usually wrapped in a
-            // SourcedProperty-like holder whose ToString is just the type name, so unwrap
-            // until we hit a real Taskforce and read its TfType out.
-            string ownSide = NameField(Member(v, "Side"));
-            // Falling back to the plotting table's side advertised every still-unidentified
-            // contact as friendly; a submarine came back as "Player". Say Unknown instead
-            // and leave the plotting table's owner in reportedBy.
-            t["side"] = ownSide != null ? ownSide : "Unknown";
+            bool identified = Truthy(Member(v, "Identified"));
+            t["side"] = ObservedTrackSide(v, identified);
             t["reportedBy"] = TaskforceName(tf) != null ? TaskforceName(tf) : SideName(tf);
 
             t["class"] = NameField(Member(v, "Class"));
-            t["identified"] = Truthy(Member(v, "Identified"));
+            t["identified"] = identified;
             t["type"] = Names(Member(v, "Type"));
             t["fresh"] = Truthy(Member(v, "IsDetectedTrackFresh"));
             t["live"] = Truthy(Member(v, "HasLiveTrack"));

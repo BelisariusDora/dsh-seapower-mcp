@@ -172,7 +172,13 @@ namespace SeaPowerAgentBridge
                 : (JToken)Tok(System.IO.Path.GetFileNameWithoutExtension(missionPath));
             o["paused"] = inMission && GameTime.IsPaused();
             o["timeCompression"] = inMission ? (JToken)GameTime.TimeCompression : (JToken)0;
+            // Preserve the legacy clock. It can include earlier sorties after a reload.
+            // Use the same session clock as the player's plotting table for this run.
             o["elapsedSeconds"] = inMission ? GameTime.missionElapsedTime : 0.0;
+            o["missionSeconds"] = inMission ? GameTime.missionSessionTime : 0.0;
+            o["worldGeneration"] = SessionRegistry.WorldGeneration;
+            // The native MissionEnded latch can stay false on the victory debrief.
+            o["debriefOpen"] = inMission && GetActiveDebriefViewModel() != null;
             o["messagePaused"] = hasInput && Singleton<InputHandler>.Instance.IsInMessagePauseMode;
             o["menuOpen"] = hasInput && Singleton<InputHandler>.Instance.menuOpen;
             o["savingAllowed"] = SaveLoadManager.IsSavingAllowed;
@@ -298,6 +304,7 @@ namespace SeaPowerAgentBridge
                 }
             }
             o["briefingOpen"] = briefingOpen;
+            o["debriefOpen"] = GetActiveDebriefViewModel() != null;
             o["briefingCanPlay"] = briefingCanPlay;
             o["briefingTitle"] = Tok(CleanText(briefingTitle));
 

@@ -3286,7 +3286,10 @@ TOOLS = [
         "name": "sp_mission",
         "description": (
             "Read current mission metadata, victory/ended status, non-hidden mission objectives, "
-            "mission briefing text, forecast, pause/modal flags, scene transition status, and whether saving is allowed."
+            "mission briefing text, forecast, pause/modal flags, scene transition status, and whether saving is allowed. "
+            "Use missionSeconds for the active session clock (elapsedSeconds may span retries). "
+            "Refresh cached unit IDs when worldGeneration changes. Check missionStatus and debriefOpen "
+            "even if the native missionEnded flag remains false."
         ),
         "inputSchema": {"type": "object", "properties": {}, "required": []},
         "handler": t_mission,
