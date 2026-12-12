@@ -576,6 +576,14 @@ def t_sub(args):
     return call("GET", "/units/%d/sub" % int(args["unit_id"]), None)
 
 
+def t_towed_sonar_state(args):
+    return call("GET", "/units/%d/towed" % int(args["unit_id"]), None)
+
+
+def t_ecm_state(args):
+    return call("GET", "/units/%d/ecm" % int(args["unit_id"]), None)
+
+
 def t_identify(args):
     return _unit_op("identify", args, {"target": int(args["target_id"])})
 
@@ -1470,7 +1478,7 @@ TOOLS = [
     },
     {
         "name": "sp_units",
-        "description": "List live units with id, name, class, nation, side, position (lat/lon), heading, speed and altitude. Filter by side (mine|enemy) and kind (air|surface|sub).",
+        "description": "List live units with id, name, class, nation, side, position (lat/lon), heading, speed, altitude, and health/fuel summary (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, fuelPercent when detail visibility is allowed; under v2 full-telemetry IntelPolicy this is populated for visible units). Filter by side (mine|enemy) and kind (air|surface|sub|land).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1486,7 +1494,7 @@ TOOLS = [
     },
     {
         "name": "sp_unit",
-        "description": "Deep detail for one unit: waypoints, current order text, formation role, max speed, EMCON and altitude. A unit your side does not control answers {redacted:true, withheld, intelPolicy, unlock} instead of its internal state: the game's own plot never shows a foreign magazine, battery, deck or order, so the bridge does not either. Treat this as a candidate implementation, not as proof that foreign state cannot be read - the reveal_foreign.on switch is development diagnostics only, never a product feature or an acceptance criterion. Do not report a redacted answer as an empty or broken one.",
+        "description": "Deep detail for one unit: waypoints, current order text, formation role, max speed, EMCON, altitude, damage (integrityPercent, damagePercent, floodingPercent, fireCount, isSinking, immobile, capsized, fires, damagedSystems) and fuel (fuelPercent, currentFuelKg, maxFuelKg, enduranceSeconds, rangeKm) when detail visibility is allowed (under v2 full-telemetry IntelPolicy, IntelPolicy.Decide returns Full for visible units; if redacted by policy, internal fields return null).",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_unit,
     },
@@ -1515,8 +1523,20 @@ TOOLS = [
         "handler": t_sub,
     },
     {
+        "name": "sp_towed_sonar_state",
+        "description": "Read-only towed-array / VDS sonar state for one unit: hasTowedSonar, per-array deployment state, active/passive mode, layer search setting, and inoperable flag.",
+        "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
+        "handler": t_towed_sonar_state,
+    },
+    {
+        "name": "sp_ecm_state",
+        "description": "Read-only offensive/defensive ECM state for one unit: availability, active jamming flag, free jam channels, self-screening jammer flag, and per-mount status.",
+        "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
+        "handler": t_ecm_state,
+    },
+    {
         "name": "sp_vertical_state",
-        "description": "Read-only altitude and depth state of one unit, plus which vertical commands that unit actually accepts. For a submarine: submerged / below-periscope / emergency-surface flags, battery charge, mast states, and the hull's own preset depth table in feet. For an aircraft or helicopter: the raw preset altitude table. Also returns the legal height_state names for sp_move / sp_set_course. Modes you can use are listed per unit, so do not guess.",
+        "description": "Read-only altitude and depth state of one unit, plus which vertical commands that unit actually accepts. For a submarine: submerged / below-periscope / emergency-surface flags, battery charge, mast states, and the hull's own preset depth table in feet. For an aircraft or helicopter: desiredAltitudeFeet/Meters and preset altitudes in both raw Unity units and converted feet/meters. Also returns the legal height_state names for sp_move / sp_set_course.",
         "inputSchema": {"type": "object", "properties": dict(U), "required": ["unit_id"]},
         "handler": t_vertical_read,
     },
@@ -1539,7 +1559,7 @@ TOOLS = [
     },
     {
         "name": "sp_tracks",
-        "description": "Every contact plotted by the player's side: track id, side, class, identification state, freshness, and the object_id it maps to. Use it to resolve a track number seen in the game UI.",
+        "description": "Every contact plotted by the player's side (sourced preferentially from Globals._playerTaskforce.PlottingTable so track IDs match the player HUD 1:1): track id, side, class, identification state, freshness, tableSource ('player_taskforce' or 'unit'), tableFrom (null for taskforce table or integer unit id), and the object_id it maps to. Use it to resolve a track number seen in the game UI.",
         "inputSchema": {"type": "object", "properties": {}},
         "handler": t_tracks,
     },

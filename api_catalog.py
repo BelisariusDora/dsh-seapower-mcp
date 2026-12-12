@@ -5,11 +5,11 @@ from pathlib import Path
 
 CONTROL = {'sp_ticket_create','sp_ticket_report','sp_ticket_destroy','sp_ticket_list',
            'sp_comms_send','sp_comms_window','sp_agent_panel'}
-READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page'.split())
+READ_ONLY = set('sp_ping sp_session sp_session_fleet sp_state sp_units sp_unit sp_ammo sp_weapons sp_deck sp_sub sp_towed_sonar_state sp_ecm_state sp_vertical_state sp_tracks sp_tracks_brief sp_waypoints sp_taskforces sp_validate_attack sp_airborne sp_decktasks sp_screenshot sp_map_view sp_map_units sp_map_to_geo sp_plot_measure sp_plot_drawings sp_watch_list sp_watch_get sp_watch_events sp_comms_state sp_comms_page'.split())
 ALIASES = {'sp_speed':'sp_set_speed'}
 TOPICS = {'plot':'绘图 地图 画图 标记 圈 多边形 文字 路线 擦除 map draw drawing marker polygon text ring route erase',
           'deck':'甲板 航母 飞机 起飞 返航 挂载 launch aircraft airborne carrier deck recover rearm',
-          'units':'单位 编队 舰艇 航速 航向 移动 武器 雷达 声呐 状态 speed course move attack radar sonar unit weapons',
+          'units':'单位 编队 舰艇 航速 航向 移动 武器 雷达 声呐 拖曳 电子战 状态 speed course move attack radar sonar towed ecm unit weapons',
           'watch':'监视 条件 事件 watch event condition','time':'时间 暂停 倍率 time pause compression',
           'inspect':'检查 截图 反射 调试 raw inspect screenshot','comms':'通信 记录 会话 comms session'}
 NOTES = {
