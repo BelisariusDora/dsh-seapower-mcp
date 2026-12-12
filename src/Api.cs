@@ -102,7 +102,8 @@ namespace SeaPowerAgentBridge
                     // their own last segment too.
                     if (tail == "weapons" || tail == "deck" || tail == "airborne"
                         || tail == "decktasks" || tail == "vertical"
-                        || tail == "sub" || tail == "land") return 12000;
+                        || tail == "sub" || tail == "land"
+                        || tail == "towed" || tail == "ecm") return 12000;
                     return 8000;
                 case "group": return 25000;
                 case "probe": return 20000;
@@ -1011,7 +1012,7 @@ namespace SeaPowerAgentBridge
                 {
                     string op = seg[2];
                     if (op == "ammo" || op == "weapons" || op == "waypoints" || op == "deck" || op == "sub"
-                        || op == "airborne" || op == "decktasks")
+                        || op == "airborne" || op == "decktasks" || op == "towed" || op == "ecm")
                     {
                         if (!isGet) throw MethodNotAllowed(method, path, "GET");
                         if (op == "ammo") return OnMain(delegate { return GuardedRead(id, "ammo", Ammo); });
@@ -1028,6 +1029,8 @@ namespace SeaPowerAgentBridge
                         // POST /units/{id}/vertical (T19.2) and the task card forbids a second,
                         // equivalent op. A POST here therefore gets 405 with Allow: GET.
                         if (op == "sub") return OnMain(delegate { return GuardedRead(id, "sub", Sub); });
+                        if (op == "towed") return OnMain(delegate { return GuardedRead(id, "towed", TowedRead); });
+                        if (op == "ecm") return OnMain(delegate { return GuardedRead(id, "ecm", EcmRead); });
                         return OnMain(delegate { return GuardedRead(id, "waypoints", Waypoints); });
                     }
                     // PR3 (ground units): the read surface LandRead implements. Every entry it
@@ -1457,6 +1460,8 @@ namespace SeaPowerAgentBridge
                 o["distToWaypointNm"] = SafeNum(u.GetDistToCurrentActiveWaypointInMiles());
                 o["orderText"] = SafeStr(Rx(u, "CurrentOrderText"));
                 o["orderFeedback"] = SafeStr(Rx(u, "OrderFeedbackText"));
+                o["damage"] = Extensions.BuildUnitDamageDetail(u);
+                o["fuel"] = Extensions.BuildUnitFuelDetail(u);
             }
             else
             {
@@ -1477,6 +1482,8 @@ namespace SeaPowerAgentBridge
                 o["orderText"] = null;
                 o["orderFeedback"] = null;
                 o["orderRedacted"] = true;
+                o["damage"] = JValue.CreateNull();
+                o["fuel"] = JValue.CreateNull();
             }
             return o;
         }
@@ -1553,6 +1560,7 @@ namespace SeaPowerAgentBridge
             {
                 o["positionSource"] = "truth";
             }
+            Extensions.AppendUnitHealthSummary(u, o, posAllowed);
             return o;
         }
 
@@ -4255,6 +4263,12 @@ private static bool IsRefused(JToken result)
 
             if (isAircraft || isHelicopter)
             {
+                if (u.DesiredAltitude != null)
+                {
+                    float desUnity = u.DesiredAltitude.Value;
+                    o["desiredAltitudeFeet"] = Math.Round((double)SeaPower.Utils.unityHeightToFeet(desUnity), 0);
+                    o["desiredAltitudeMeters"] = Math.Round((double)SeaPower.Utils.unityHeightToMeter(desUnity), 1);
+                }
                 object ap = Member(u, "Ap");
                 if (ap == null) ap = Member(u, "AP");
                 if (ap == null) ap = Member(u, "_ap");
@@ -4268,10 +4282,12 @@ private static bool IsRefused(JToken result)
                         JObject pr = new JObject();
                         pr["preset"] = i;
                         pr["raw"] = SafeNum(alts[i]);
+                        pr["feet"] = Math.Round((double)SeaPower.Utils.unityHeightToFeet(alts[i]), 0);
+                        pr["meters"] = Math.Round((double)SeaPower.Utils.unityHeightToMeter(alts[i]), 1);
                         presets.Add(pr);
                     }
                     o["presetAltitudesRaw"] = presets;
-                    o["presetAltitudeUnitNote"] = "raw _presetAltitudes entries exactly as stored; the game applies its own scale factor when it reports feet, and that conversion is NOT established here so nothing is converted";
+                    o["presetAltitudeUnitNote"] = "raw _presetAltitudes in Unity height units alongside feet/meters converted via SeaPower.Utils.unityHeightToFeet/Meter";
                 }
                 else
                 {
@@ -4282,6 +4298,22 @@ private static bool IsRefused(JToken result)
             o["waypointHeightStates"] = JoinNames(HeightStateNames());
             o["heightStateNote"] = "pass height_state on move/course; omitted keeps the old behaviour (NoChange)";
             return o;
+        }
+
+        private static JToken TowedRead(int id)
+        {
+            ObjectBase u = FindUnit(id);
+            if (u == null)
+                throw new ApiException(404, "unit_not_found", "unit not found: " + id, false);
+            return Extensions.TowedSonarRead(u);
+        }
+
+        private static JToken EcmRead(int id)
+        {
+            ObjectBase u = FindUnit(id);
+            if (u == null)
+                throw new ApiException(404, "unit_not_found", "unit not found: " + id, false);
+            return Extensions.EcmRead(u);
         }
 
         // ---- T19.4: submarine systems, read-only ----------------------------
@@ -4781,33 +4813,35 @@ private static bool IsRefused(JToken result)
             List<object> items = new List<object>();
             HashSet<int> seen = new HashSet<int>();
 
-            foreach (ObjectBase o in AllObjects())
+            // Prefer Globals._playerTaskforce.PlottingTable as the authoritative player HUD
+            // tactical plot so track IDs match on-screen track numbers 1:1 and never collide
+            // with per-unit local plotting-table IDs.
+            PlottingTable playerTable = null;
+            try
             {
-                if (o == null) continue;
-                if (!o.isUnit()) continue;
-                if (!allTables && !SafeFlag(o, "mine")) continue;
+                Taskforce pf = Globals._playerTaskforce;
+                if (pf != null) playerTable = pf.PlottingTable;
+            }
+            catch (Exception) { playerTable = null; }
 
-                PlottingTable pt = null;
-                try { pt = o.PlottingTable; } catch (Exception) { }
-                if (pt == null) continue;
+            if (playerTable != null)
+            {
+                CollectPlottingTableTracks(items, seen, playerTable, null);
+            }
 
-                // Vehicles holds the contacts this table can see; LocalVehicles also carries
-                // the own-side rows, so both are merged here.
-                System.Collections.IEnumerable vs = null;
-                try { vs = pt.Vehicles; } catch (Exception) { }
-                System.Collections.IDictionary local = null;
-                try { local = Member(pt, "LocalVehicles") as System.Collections.IDictionary; } catch (Exception) { }
-                if (vs == null && local == null) continue;
-
-                if (vs != null)
+            if (allTables || playerTable == null)
+            {
+                foreach (ObjectBase o in AllObjects())
                 {
-                    foreach (object raw in vs)
-                        AddTrack(items, seen, raw as Vehicle, o);
-                }
-                if (local != null)
-                {
-                    foreach (System.Collections.DictionaryEntry e in local)
-                        AddTrack(items, seen, e.Value as Vehicle, o);
+                    if (o == null) continue;
+                    if (!o.isUnit()) continue;
+                    if (!allTables && !SafeFlag(o, "mine")) continue;
+
+                    PlottingTable pt = null;
+                    try { pt = o.PlottingTable; } catch (Exception) { }
+                    if (pt == null || pt == playerTable) continue;
+
+                    CollectPlottingTableTracks(items, seen, pt, o);
                 }
             }
 
@@ -4909,6 +4943,27 @@ private static bool IsRefused(JToken result)
             catch (Exception) { return null; }
         }
 
+        private static void CollectPlottingTableTracks(List<object> items, HashSet<int> seen, PlottingTable pt, ObjectBase from)
+        {
+            if (pt == null) return;
+            System.Collections.IEnumerable vs = null;
+            try { vs = pt.Vehicles; } catch (Exception) { }
+            System.Collections.IDictionary local = null;
+            try { local = Member(pt, "LocalVehicles") as System.Collections.IDictionary; } catch (Exception) { }
+            if (vs == null && local == null) return;
+
+            if (vs != null)
+            {
+                foreach (object raw in vs)
+                    AddTrack(items, seen, raw as Vehicle, from);
+            }
+            if (local != null)
+            {
+                foreach (System.Collections.DictionaryEntry e in local)
+                    AddTrack(items, seen, e.Value as Vehicle, from);
+            }
+        }
+
         private static void AddTrack(List<object> items, HashSet<int> seen, Vehicle v, ObjectBase from)
         {
             if (v == null) return;
@@ -4940,7 +4995,18 @@ private static bool IsRefused(JToken result)
             t["live"] = Truthy(Member(v, "HasLiveTrack"));
             t["visual"] = Truthy(Member(v, "IsObservedByVisual"));
             t["classified"] = Truthy(Member(v, "IsClassified"));
-            t["tableFrom"] = from.UniqueID;
+            // Keep tableFrom type-compatible (integer unit id or null when sourced from the
+            // player taskforce plotting table) and report the source explicitly in tableSource.
+            if (from != null)
+            {
+                t["tableFrom"] = from.UniqueID;
+                t["tableSource"] = "unit";
+            }
+            else
+            {
+                t["tableFrom"] = JValue.CreateNull();
+                t["tableSource"] = "player_taskforce";
+            }
 
             ObjectBase det = Member(v, "Object") as ObjectBase;
             if (det != null) t["objectId"] = det.UniqueID;
