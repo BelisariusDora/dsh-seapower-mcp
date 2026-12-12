@@ -81,7 +81,14 @@ def guard(ticket,name,args,bridge):
     declared=resources(ticket['command'])
     if not read_only and 'world' not in declared:
         unit=args.get('unit_id',args.get('unit'))
-        if type(unit) is int:
+        multi_unit_fanout=(
+            args.get('formation') is True
+            or args.get('formation_attack') is True
+            or name in {'sp_camera','sp_formation_edit'}
+        )
+        if multi_unit_fanout:
+            required='world'
+        elif type(unit) is int:
             required='unit:'+str(unit)
         elif name in {'sp_plot_route','sp_plot_clear'}:
             required='world'  # implicit selected-unit navigation needs an exclusive scope
@@ -97,6 +104,8 @@ def guard(ticket,name,args,bridge):
         raw=posixpath.normpath(urllib.parse.unquote(str(args.get('path',''))).split('?')[0]).lower()
         if not raw.startswith('/') or raw.startswith(('/tickets','/comms','/ui')):
             raise ValueError('Raw cannot bypass ticket/comms control boundary')
+        if not read_only and (raw=='/mission/load' or raw.startswith('/campaign/')):
+            raise ValueError('Raw cannot bypass mission/campaign lifecycle boundary')
 
 def invoke(args,root=None,tools=None,bridge=None):
     root=location(root)
@@ -105,7 +114,7 @@ def invoke(args,root=None,tools=None,bridge=None):
     name=api_catalog.ALIASES.get(args.get('name'),args.get('name'))
     speed=ticket['command'].get('kind')=='set_speed'
     allowed=['sp_set_speed'] if speed else ticket['command']['tools']
-    if name not in tools or not api_catalog.business(name) or ('*' not in allowed and name not in allowed):
+    if name not in tools or not api_catalog.tactical_wildcard(name) or ('*' not in allowed and name not in allowed):
         raise ValueError('API outside ticket tool scope')
     arguments=args.get('arguments')
     validate(arguments,tools[name]['inputSchema'])

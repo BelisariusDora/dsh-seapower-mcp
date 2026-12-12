@@ -126,7 +126,7 @@ def evidence(ticket, records, unavailable=False, language="zh"):
         else:
             item['receiptSummary'] = {}
         calls.append(item)
-        validation_only = row.get('name') in {'sp_attack', 'sp_fire'} and row.get('arguments', {}).get('validate_only') is True
+        validation_only = row.get('arguments', {}).get('validate_only') is True
         if row.get('readOnly') is True or validation_only:
             reads.append(item)
         elif (row.get('readOnly') is False and row.get('status') == 'succeeded'
