@@ -59,6 +59,12 @@ HTTP → MiniHttp → Api.Dispatch → (Watch.Matches? Watch.Handle : DispatchCo
 
 回执中的 `selected` 表示已选中，`isComplete` 才表示游戏已记录完成。若事件仍未完成，再次选择同一事件会重试游戏的阅读检查。已完成的事件不会重复结算。重新读取 `/campaign/deployment` 确认下一项已解锁。`POST /campaign/play` 只用于可玩的任务。
 
+### 战役部署区
+
+`GET /campaign/deployment` 的 `zones[].id` 与 `POST /campaign/deploy` 使用同一份目的地列表。优先使用清单分组（`source: checklist`）。清单没有目的地时，使用地图上的部署区或固定位置（`source: map`）。例如 UK05 的固定位置 ID 是 `Taskforce1Vessel1`。有地图数据时，`isFixedStation` 和 `isScreenStation` 分别标识固定位置和警戒位置。
+
+地图来源的 `ships` 按当前 `shipPlan` 汇总。清单未提供的警告、编辑权限和摘要字段为 `null`。先检查 `selectedMission.canEdit`，再用返回的区域 ID 和 `"validate_only":true` 验证分配。
+
 ### 战役提示与启动确认
 
 MCP 对应工具为 `sp_campaign_deployment`、`sp_campaign_ack` 和 `sp_campaign_play`，参数名与下列 HTTP 请求相同。确认和启动操作仅供战役控制端调用。

@@ -251,61 +251,69 @@ namespace SeaPowerAgentBridge
                 }
             }
 
-            // Deployment zones from MissionDeploymentChecklist
-            JArray zonesArr = new JArray();
+            // Use the same destination IDs as /campaign/deploy. Some missions
+            // have map stations but no destination rows in the checklist.
             Dictionary<string, List<string>> availableZonesByShip =
                 new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             if (vm.MissionDeploymentChecklist != null)
             {
-                for (int i = 0; i < vm.MissionDeploymentChecklist.Count; i++)
-                {
-                    LinearCampaignDeploymentChecklistRow row = vm.MissionDeploymentChecklist[i];
-                    if (row == null) continue;
-                    if (row.IsDestination)
-                    {
-                        JObject zo = new JObject();
-                        zo["id"] = Tok(row.Id);
-                        zo["label"] = Tok(row.Name);
-                        zo["countSummary"] = Tok(NullIfEmpty(row.CountSummary));
-                        zo["requirements"] = Tok(NullIfEmpty(row.Requirements));
-                        zo["rosterSummary"] = Tok(NullIfEmpty(row.RosterSummary));
-                        zo["hasWarning"] = row.HasWarning;
-                        zo["canEdit"] = row.CanEdit;
-
-                        LinearCampaignMapDeploymentZone mz = null;
-                        if (!string.IsNullOrEmpty(row.Id)) mapZonesBySection.TryGetValue(row.Id, out mz);
-                        if (mz == null && !string.IsNullOrEmpty(row.Name)) mapZonesByLabel.TryGetValue(row.Name, out mz);
-                        if (mz != null)
-                        {
-                            zo["lat"] = FiniteOrNull(mz.LabelLatitude);
-                            zo["lon"] = FiniteOrNull(mz.LabelLongitude);
-                            zo["dropGuidance"] = Tok(NullIfEmpty(mz.DropGuidance));
-                        }
-
-                        JArray zShips = new JArray();
-                        if (row.Ships != null)
-                        {
-                            for (int j = 0; j < row.Ships.Count; j++)
-                            {
-                                LinearCampaignDeploymentChecklistRow sr = row.Ships[j];
-                                if (sr == null) continue;
-                                JObject sObj = new JObject();
-                                sObj["instanceId"] = Tok(sr.Id);
-                                sObj["name"] = Tok(sr.Name);
-                                sObj["unitType"] = Tok(sr.UnitType);
-                                sObj["canEdit"] = sr.CanEdit;
-                                zShips.Add(sObj);
-                                RecordShipZoneChoices(sr, availableZonesByShip);
-                            }
-                        }
-                        zo["ships"] = zShips;
-                        zonesArr.Add(zo);
-                    }
-                    else if (row.IsIndividual && !string.IsNullOrEmpty(row.Id))
-                    {
+                foreach (LinearCampaignDeploymentChecklistRow row in vm.MissionDeploymentChecklist)
+                    if (row != null && row.IsIndividual)
                         RecordShipZoneChoices(row, availableZonesByShip);
+            }
+            JArray zonesArr = new JArray();
+            Dictionary<string, ShipInfo> roster = null;
+            foreach (ZoneInfo zone in CollectZones(vm))
+            {
+                LinearCampaignDeploymentChecklistRow row = zone.Row;
+                JObject zo = new JObject();
+                zo["id"] = Tok(zone.Id);
+                zo["label"] = Tok(zone.Label);
+                zo["source"] = row == null ? "map" : "checklist";
+                zo["countSummary"] = Tok(row != null ? NullIfEmpty(row.CountSummary) : null);
+                zo["requirements"] = Tok(row != null ? NullIfEmpty(row.Requirements) : null);
+                zo["rosterSummary"] = Tok(row != null ? NullIfEmpty(row.RosterSummary) : null);
+                zo["hasWarning"] = row != null ? (JToken)new JValue(row.HasWarning) : NullTok();
+                zo["canEdit"] = row != null ? (JToken)new JValue(row.CanEdit) : NullTok();
+                LinearCampaignMapDeploymentZone mz;
+                if (!mapZonesBySection.TryGetValue(zone.Id, out mz))
+                    mapZonesByLabel.TryGetValue(zone.Label, out mz);
+                if (mz != null)
+                {
+                    zo["lat"] = FiniteOrNull(mz.LabelLatitude);
+                    zo["lon"] = FiniteOrNull(mz.LabelLongitude);
+                    zo["dropGuidance"] = Tok(NullIfEmpty(mz.DropGuidance));
+                    zo["isFixedStation"] = mz.IsFixedStation;
+                    zo["isScreenStation"] = mz.IsScreenStation;
+                }
+                JArray zShips = new JArray();
+                if (row != null && row.Ships != null)
+                {
+                    foreach (LinearCampaignDeploymentChecklistRow sr in row.Ships)
+                    {
+                        if (sr == null) continue;
+                        zShips.Add(ZoneShip(sr.Id, sr.Name, sr.UnitType, sr.CanEdit));
+                        RecordShipZoneChoices(sr, availableZonesByShip);
                     }
                 }
+                else if (row == null && plan.Count > 0)
+                {
+                    if (roster == null)
+                    {
+                        roster = new Dictionary<string, ShipInfo>(StringComparer.OrdinalIgnoreCase);
+                        foreach (ShipInfo ship in CollectShips(vm)) roster[ship.InstanceId] = ship;
+                    }
+                    foreach (KeyValuePair<string, string> assignment in plan)
+                    {
+                        if (!string.Equals(assignment.Value, zone.Id, StringComparison.OrdinalIgnoreCase)) continue;
+                        ShipInfo ship;
+                        roster.TryGetValue(assignment.Key, out ship);
+                        zShips.Add(ZoneShip(assignment.Key, ship != null ? ship.DisplayName : null,
+                            ship != null ? ship.UnitType : null, null));
+                    }
+                }
+                zo["ships"] = zShips;
+                zonesArr.Add(zo);
             }
             o["zones"] = zonesArr;
 
@@ -1776,6 +1784,17 @@ namespace SeaPowerAgentBridge
         {
             public string Id;
             public string Label;
+            public LinearCampaignDeploymentChecklistRow Row;
+        }
+
+        private static JObject ZoneShip(string id, string name, string unitType, bool? canEdit)
+        {
+            JObject ship = new JObject();
+            ship["instanceId"] = Tok(id);
+            ship["name"] = Tok(name);
+            ship["unitType"] = Tok(unitType);
+            ship["canEdit"] = canEdit.HasValue ? (JToken)new JValue(canEdit.Value) : NullTok();
+            return ship;
         }
 
         private static List<ShipInfo> CollectShips(LinearCampaignMapViewModel vm)
@@ -1856,6 +1875,7 @@ namespace SeaPowerAgentBridge
                     ZoneInfo zi = new ZoneInfo();
                     zi.Id = row.Id;
                     zi.Label = row.Name ?? row.Id;
+                    zi.Row = row;
                     list.Add(zi);
                 }
             }
